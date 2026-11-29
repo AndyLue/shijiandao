@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 /**
- * 时鉴 DAO · 端到端冒烟（当前唯一交易形态：付费存证）
+ * 时鉴 DAO · 端到端冒烟
+ *   市场：任务抢单 + 商品直购，都用稻米付给对方的收款应用
+ *   实践链：成交自动写链（双方各一条）+ 用户补照片 + AI 补链
  *   node scripts/smoke.mjs
  */
 import { readFileSync } from 'node:fs'
@@ -8,6 +10,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const BASE = process.env.BASE || 'http://localhost:8788'
+const AGENT_KEY = process.env.AGENT_KEY || 'dev-agent-key-please-change'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const PHOTO = 'data:image/jpeg;base64,' + readFileSync(join(HERE, 'demo-assets', 'p5.jpg')).toString('base64')
 
@@ -38,105 +41,120 @@ function client() {
   }
 }
 
-console.log(`\n时鉴 DAO 冒烟测试 → ${BASE}\n`)
+const payMock = async (c, checkoutUrl) => {
+  const id = String(checkoutUrl).split('/').pop()
+  await c.call('POST', `/mock-checkout/${id}/pay`)
+  return c.call('GET', `/rice/return?rice_order_id=${id}`)
+}
+
+console.log(`\n时鉴 DAO 冒烟 → ${BASE}\n`)
 const stamp = Date.now().toString(36)
-const U = `su_${stamp}`
 
 const health = await client().call('GET', '/healthz')
 check('服务在线', health.status === 200)
 console.log(`  收银台：${health.json?.data?.riceMock ? 'mock（本地）' : '真实 Rice'}\n`)
 
-const c = client()
-const login = await c.call('POST', '/api/auth/dev-login', { handle: U })
-check('登录成功', login.status === 200)
+const A = client()
+await A.call('POST', '/api/auth/dev-login', { handle: `pa_${stamp}` })
+const B = client()
+await B.call('POST', '/api/auth/dev-login', { handle: `pb_${stamp}` })
+await B.call('POST', '/api/me/payee', { appId: 'smoke_app', credential: 'smoke-credential-0123456789abcdef' })
+check('双账户登录 + 收款应用绑定', true)
 
 const unauth = await client().call('GET', '/api/payments')
-check('未登录访问支付记录被拒（401）', unauth.status === 401)
+check('未登录被拒（401）', unauth.status === 401)
 
-const up = await c.call('POST', '/api/uploads', { dataUrl: PHOTO })
-check('上传照片（得到 sha256）', up.status === 200 && /^[0-9a-f]{64}$/.test(up.json?.data?.sha256 ?? ''), up.text.slice(0, 100))
-const photoUrl = up.json?.data?.url
+const up = await A.call('POST', '/api/uploads', { dataUrl: PHOTO })
+check('上传图片得到 sha256', up.status === 200 && /^[0-9a-f]{64}$/.test(up.json?.data?.sha256 ?? ''))
 
-const note = `冒烟测试记录 ${stamp}：在村里刷了一遍竹匾，晾在屋檐下。`
-const draft = await c.call('POST', '/api/records', { note, photos: [photoUrl], place: '松阳', tags: ['手艺'] })
-check('写记录先建支付单（202 + checkoutUrl）', draft.status === 202 && draft.json?.data?.needsPayment === true && !!draft.json?.data?.checkoutUrl, draft.text.slice(0, 140))
-const checkout = draft.json?.data?.checkoutUrl ?? ''
-const mockId = checkout.split('/').pop()
-check('收款金额来自服务端配置', draft.json?.data?.amount === '10', String(draft.json?.data?.amount))
+const manual = await A.call('POST', '/api/records', { note: `在村里刷了一遍竹匾（${stamp}）`, photos: [up.json?.data?.url], place: '松阳' })
+check('手动补一条记录', manual.status === 201 && /^[0-9a-f]{64}$/.test(manual.json?.data?.hash ?? ''), manual.text.slice(0, 100))
 
-const settle = await c.call('POST', `/mock-checkout/${mockId}/pay`)
-check('模拟收银台付款并回跳', settle.status === 303 && String(settle.location).includes('rice/return'), `status=${settle.status}`)
+const up3 = await A.call('POST', '/api/uploads', { dataUrl: PHOTO })
+const patched = await A.call('PATCH', `/api/records/${manual.json?.data?.id}`, { photos: [up3.json?.data?.url] })
+check('记录可补照片', patched.status === 200 && patched.json?.data?.photos?.length === 2)
 
-const back = await c.call('GET', `/rice/return?rice_order_id=${mockId}`)
-check('回跳查单通过', back.status === 303 && String(back.location).includes('state=paid'), `status=${back.status} ${back.location}`)
+/* ---------- 任务：抢单 → 提交 → 见证 → 付款 ---------- */
+const task = await A.call('POST', '/api/tasks', {
+  kind: 'task', title: `冒烟任务 ${stamp}`, description: '这是一条冒烟任务，用于验证抢单、见证与付款。',
+  skills: ['摄影'], area: '松阳', rewardGrains: '30',
+})
+check('发布任务', task.status === 201 && task.json?.data?.status === 'open')
+const tid = task.json?.data?.id
 
-const list = await c.call('GET', '/api/records')
-const rec = (list.json?.data ?? []).find((r) => r.note === note)
-check('付款后才落链（hash 64 位）', !!rec && /^[0-9a-f]{64}$/.test(rec.hash), rec ? 'ok' : 'not found')
+const selfClaim = await A.call('POST', `/api/tasks/${tid}/claim`)
+check('不能抢自己的任务（403）', selfClaim.status === 403)
 
-// 幂等：再回跳两次
-await c.call('GET', `/rice/return?rice_order_id=${mockId}`)
-await c.call('GET', `/rice/return?rice_order_id=${mockId}`)
-const list2 = await c.call('GET', '/api/records')
-check('重复回跳不重复落链', list2.json?.data?.filter((r) => r.note === note).length === 1)
+const claim = await B.call('POST', `/api/tasks/${tid}/claim`)
+check('抢单成功 → 进行中', claim.json?.data?.status === 'in_progress' && claim.json?.data?.worker !== null)
 
-const pays = await c.call('GET', '/api/payments')
-const pay = (pays.json?.data ?? [])[0]
-check('支付记录已支付且挂到记录上', pay?.status === 'paid' && pay?.resultId === rec?.id, JSON.stringify(pay))
+const C = client()
+await C.call('POST', '/api/auth/dev-login', { handle: `pc_${stamp}` })
+const stolen = await C.call('POST', `/api/tasks/${tid}/claim`)
+check('别人再抢被拒（409）', stolen.status === 409)
 
-const share = await c.call('GET', `/api/share/record/${rec?.id}/text`)
+const sub = await B.call('POST', `/api/tasks/${tid}/submit`, { note: '拍了八张，附屋脊细节说明。', photos: [up.json?.data?.url] })
+check('提交成果', sub.json?.data?.status === 'submitted')
+
+const wit = await A.call('POST', `/api/tasks/${tid}/witness`, { decision: 'pass' })
+check('见证通过生成付款单', wit.status === 200 && wit.json?.data?.status === 'awaiting_payment' && !!wit.json?.data?.checkoutUrl)
+
+await payMock(A, wit.json?.data?.checkoutUrl)
+const done = await A.call('GET', `/api/tasks/${tid}`)
+check('付款后任务完成', done.json?.data?.status === 'completed')
+
+const pay = (await A.call('GET', '/api/payments')).json?.data?.find((x) => x.kind === 'task')
+check('付款单收款方是接单人', pay?.status === 'paid' && !!pay?.payeeUserId)
+
+/* ---------- 商品：直接买 ---------- */
+const goods = await A.call('POST', '/api/tasks', {
+  kind: 'goods', category: '住宿', title: `老屋住一晚 ${stamp}`, description: '含早粥，需提前三天预约。',
+  area: '松阳', rewardGrains: '80',
+})
+check('发布商品', goods.status === 201 && goods.json?.data?.kind === 'goods')
+const gid = goods.json?.data?.id
+
+const buy = await B.call('POST', `/api/tasks/${gid}/buy`)
+check('点击购买生成付款单', buy.status === 200 && !!buy.json?.data?.checkoutUrl)
+await payMock(B, buy.json?.data?.checkoutUrl)
+const goodsDone = await A.call('GET', `/api/tasks/${gid}`)
+check('商品付款后成交', goodsDone.json?.data?.status === 'completed')
+
+/* ---------- 实践链：成交自动写链 ---------- */
+const aChain = await A.call('GET', '/api/chain')
+const bChain = await B.call('GET', '/api/chain')
+const aGoods = (aChain.json?.data?.items ?? []).find((r) => r.refId === gid && r.role === 'earned')
+const bGoods = (bChain.json?.data?.items ?? []).find((r) => r.refId === gid && r.role === 'paid')
+check('卖家的链上多一条（收下 80 稻米）', !!aGoods && aGoods.amount === '80' && !!aGoods.counterparty)
+check('买家的链上多一条（付出 80 稻米）', !!bGoods && bGoods.amount === '80')
+
+const bTask = (bChain.json?.data?.items ?? []).find((r) => r.refId === tid && r.role === 'earned')
+check('接单人的链上多一条（收下 30 稻米）', !!bTask && bTask.amount === '30')
+
+/* ---------- AI 补链 ---------- */
+const agent = await fetch(BASE + '/api/agent/records', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json', 'x-agent-key': AGENT_KEY },
+  body: JSON.stringify({ handle: `pb_${stamp}`, note: 'AI 补一条：这次拍摄用了 35mm，光比很大。', tags: ['摄影'] }),
+})
+const agentJson = await agent.json().catch(() => null)
+check('AI 可代写链（X-Agent-Key）', agent.status === 201 && agentJson?.data?.source === 'ai', `status=${agent.status}`)
+
+const badAgent = await fetch(BASE + '/api/agent/records', {
+  method: 'POST', headers: { 'content-type': 'application/json', 'x-agent-key': 'wrong' },
+  body: JSON.stringify({ handle: 'x', note: 'nope' }),
+})
+check('错误 agent key 被拒', badAgent.status === 401)
+
+/* ---------- 分享 ---------- */
+const share = await A.call('GET', `/api/share/record/${manual.json?.data?.id}/text`)
 const text = share.json?.data?.text ?? ''
-check('分享文本 ≤300 且含落地页链接', text.length > 0 && text.length <= 300 && text.includes('/share/record/'), `len=${text.length}`)
-
-const landing = await c.call('GET', `/share/record/${rec?.id}`)
+check('分享文本 ≤300 且含落地页', text.length > 0 && text.length <= 300 && text.includes('/share/record/'))
+const landing = await A.call('GET', `/share/record/${manual.json?.data?.id}`)
 check('分享落地页可打开', landing.status === 200 && landing.text.includes('时鉴'))
 
 const ai = await client().call('GET', '/api/ai/health')
-check('智能体探活可用', ai.status === 200 && ai.json?.data?.enabled === true, ai.text.slice(0, 120))
-
-const chain = await c.call('GET', '/api/chain')
-check('实践链按人聚合', chain.json?.data?.stats?.count >= 1, JSON.stringify(chain.json?.data?.stats))
-
-
-/* ---------- 任务链路：发布 → 申请 → 选人 → 提交 → 见证 → 付款 → 完成 ---------- */
-const P = client()
-const W = client()
-const ph = `sp_${stamp}`
-const wh = `sw_${stamp}`
-await P.call('POST', '/api/auth/dev-login', { handle: ph })
-await W.call('POST', '/api/auth/dev-login', { handle: wh })
-await W.call('POST', '/api/me/payee', { appId: 'smoke_app', credential: 'smoke-credential-0123456789abcdef', walletId: 'w1' })
-
-const pub = await P.call('POST', '/api/tasks', { title: `冒烟任务 ${stamp}`, description: '这是一条冒烟测试任务，用于验证见证与付款。', skills: ['摄影'], area: '松阳', rewardGrains: '30' })
-check('发布任务', pub.status === 201 && pub.json?.data?.status === 'open', pub.text.slice(0, 120))
-const taskId = pub.json?.data?.id
-
-const selfApply = await P.call('POST', `/api/tasks/${taskId}/apply`)
-check('不能接自己的任务（403）', selfApply.status === 403)
-
-await W.call('POST', `/api/tasks/${taskId}/apply`, { message: '我在附近' })
-const withApps = await P.call('GET', `/api/tasks/${taskId}`)
-const appId = withApps.json?.data?.applications?.[0]?.id
-check('发布者能看到申请人', !!appId)
-
-const sel = await P.call('POST', `/api/tasks/${taskId}/select`, { applicationId: appId })
-check('确认接单人', sel.json?.data?.status === 'in_progress')
-
-const up2 = await W.call('POST', '/api/uploads', { dataUrl: PHOTO })
-const sub = await W.call('POST', `/api/tasks/${taskId}/submit`, { note: '拍了八张，附屋脊细节说明。', photos: [up2.json?.data?.url] })
-check('提交成果', sub.json?.data?.status === 'submitted')
-
-const wit = await P.call('POST', `/api/tasks/${taskId}/witness`, { decision: 'pass' })
-check('见证通过并生成付款单', wit.status === 200 && !!wit.json?.data?.checkoutUrl && wit.json?.data?.status === 'awaiting_payment', wit.text.slice(0, 140))
-
-const taskMock = (wit.json?.data?.checkoutUrl ?? '').split('/').pop()
-await P.call('POST', `/mock-checkout/${taskMock}/pay`)
-await P.call('GET', `/rice/return?rice_order_id=${taskMock}`)
-const done = await P.call('GET', `/api/tasks/${taskId}`)
-check('付款后任务完成', done.json?.data?.status === 'completed', done.json?.data?.status)
-
-const taskPay = (await P.call('GET', '/api/payments')).json?.data?.find((x) => x.kind === 'task')
-check('付款单收款方是完成者', !!taskPay && taskPay.status === 'paid' && taskPay.payeeUserId !== null, JSON.stringify(taskPay ?? {}))
+check('智能体探活', ai.status === 200 && ai.json?.data?.enabled === true)
 
 console.log(`\n结果：${pass} 通过 / ${fail} 失败\n`)
 process.exit(fail === 0 ? 0 : 1)

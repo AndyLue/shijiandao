@@ -7,7 +7,9 @@ import { Money, CTA } from '../components/Bits.tsx'
 export interface RecordItem {
   id: string; note: string; photos: string[]; place: string | null; tags: string[]
   hash: string; createdAt: string; isMine: boolean
-  author: { id: string; nickname: string; handle: string; area: string | null; skills: string[] }
+  refType: string | null; title: string | null; amount: string | null; role: string | null
+  counterparty: string | null; source: string
+  author: { nickname: string; handle: string; area: string | null }
 }
 
 export default function Home() {
@@ -17,37 +19,37 @@ export default function Home() {
 
   useEffect(() => {
     api.get<RecordItem[]>('/api/records').then(setRecords).catch(() => {})
-    api.get<Task[]>('/api/tasks?scope=open').then(setTasks).catch(() => {})
+    api.get<Task[]>('/api/tasks?scope=open&kind=task').then(setTasks).catch(() => {})
   }, [user])
 
   return (
     <div className="wrap page">
       <section className="hero">
-        <div className="hero-eyebrow">时鉴 DAO · 实践与互鉴</div>
-        <h1>做过的事，<br />留成一条链。</h1>
+        <div className="hero-eyebrow">时鉴 DAO · 稻米是唯一的钱</div>
+        <h1>有事找人做，<br />做完留下一条链。</h1>
         <p className="lede">
-          你拍下、写下、盖上时间戳——三段就成链。每写一条付 10 稻米，收款走乡建 DAO 的 Rice 收银台，
-          付完才落链。稻米不可提现，它的用途只有一个：把你的实践钉在时间里。
+          任务是抢的，商品是买的，都用稻米结算。钱从一个人的 Rice 账户直接进另一个人的收款钱包，
+          平台不经手。每成交一笔，双方的实践链自动多一条——你可以补照片。
         </p>
         <div className="row gap" style={{ marginTop: 18 }}>
-          <CTA to="/chain?write=1">记一笔实践</CTA>
-          {!user && <CTA to="/login" ghost>先登录</CTA>}
+          <CTA to="/tasks">去市场看看</CTA>
+          <CTA to="/tasks?new=1&kind=task" ghost>发布任务</CTA>
         </div>
       </section>
 
       <section className="section">
         <header className="section-head">
-          <div><span className="eyebrow">任务</span><h2>用稻米换一次帮忙</h2></div>
+          <div><span className="eyebrow">任务</span><h2>谁能做，谁来抢</h2></div>
           <Link className="btn btn-ghost btn-sm" to="/tasks">全部</Link>
         </header>
-        {tasks.length === 0 && <p className="muted small">还没有待匹配的任务。</p>}
+        {tasks.length === 0 && <p className="muted small">还没有待抢的任务。</p>}
         <div className="grid-2">
           {tasks.slice(0, 4).map((t) => (
             <Link key={t.id} to={`/tasks/${t.id}`} className="task-card">
-              <div className="task-card-top"><span className="chip chip-rice">待匹配</span><Money value={t.rewardGrains} size="sm" /></div>
+              <div className="task-card-top"><span className="chip chip-rice">待抢</span><Money value={t.rewardGrains} size="sm" /></div>
               <h3>{t.title}</h3>
-              <p className="task-desc">{t.description.slice(0, 46)}…</p>
-              <div className="task-card-foot"><span className="muted small">{t.publisher.nickname}</span><span className="muted small">{t.applicationCount} 人申请</span></div>
+              <p className="task-desc">{t.description.slice(0, 46)}{t.description.length > 46 ? '…' : ''}</p>
+              <div className="task-card-foot"><span className="muted small">{t.publisher.nickname}</span><span className="muted small">{t.area ?? ''}</span></div>
             </Link>
           ))}
         </div>
@@ -55,22 +57,28 @@ export default function Home() {
 
       <section className="section">
         <header className="section-head">
-          <div><span className="eyebrow">实践链</span><h2>最近被记下来的</h2></div>
+          <div><span className="eyebrow">实践链</span><h2>刚刚成交的</h2></div>
           <Link className="btn btn-ghost btn-sm" to="/chain">看全部</Link>
         </header>
-        {records.length === 0 && <p className="muted small">还没有记录。第一条链，从你开始。</p>}
+        {records.length === 0 && <p className="muted small">还没有链上记录。</p>}
         <div className="grid-2">
           {records.slice(0, 4).map((r) => (
-            <article key={r.id} className="record-mini">
-              <div className="record-mini-photo">
-                {r.photos[0] ? <img src={r.photos[0]} alt="" /> : <div className="photo-fallback" />}
-              </div>
-              <div>
+            <article key={r.id} className="record-card">
+              {r.photos[0] && <img className="record-cover" src={r.photos[0]} alt="" />}
+              <div className="record-body">
+                {r.amount && (
+                  <div className="record-deal">
+                    <span className={r.role === 'earned' ? 'deal-in' : 'deal-out'}>
+                      {r.role === 'earned' ? '+' : '−'}{r.amount} 稻米
+                    </span>
+                    <span className="muted small">{r.role === 'earned' ? `来自 ${r.counterparty}` : `付给 ${r.counterparty}`}</span>
+                  </div>
+                )}
+                <p className="record-note">{r.note}</p>
                 <div className="row between">
                   <span className="muted small">{r.author.nickname}{r.place ? ` · ${r.place}` : ''}</span>
                   <span className="muted small">{new Date(r.createdAt).toLocaleDateString('zh-CN')}</span>
                 </div>
-                <p className="record-note">{r.note.slice(0, 68)}{r.note.length > 68 ? '…' : ''}</p>
               </div>
             </article>
           ))}
@@ -78,9 +86,12 @@ export default function Home() {
       </section>
 
       <section className="section how">
-        <div className="how-item"><span className="num">01</span><h3>记一笔</h3><p>照片 + 一段话，服务端打时间戳并对照片做 sha256，写进不可编辑的链。</p></div>
-        <div className="how-item"><span className="num">02</span><h3>存证</h3><p>照片与正文一起做 sha256，时间戳由服务端给。写进去就改不了，删不掉。</p></div>
-        <div className="how-item"><span className="num">03</span><h3>付一次稻米</h3><p>收款走 Rice payment-intents：建单 → 收银台 → 回跳查单 → 五项核对，付完才写进链里。</p></div>
+        <header className="section-head"><div><span className="eyebrow">怎么转</span><h2>三步</h2></div></header>
+        <div className="how-grid">
+          <div className="how-item"><span className="num">01</span><h3>把事说清楚</h3><p>发布任务（谁都能抢）或商品（直接买），标上稻米价。</p></div>
+          <div className="how-item"><span className="num">02</span><h3>用稻米付</h3><p>跳 Rice 收银台，钱直接进对方的收款钱包，平台不碰钱、不记余额。</p></div>
+          <div className="how-item"><span className="num">03</span><h3>链上留痕</h3><p>成交自动写进双方实践链，补照片补说明，AI 也能替你补。</p></div>
+        </div>
       </section>
     </div>
   )

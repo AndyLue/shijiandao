@@ -55,8 +55,8 @@ for (const [c, h] of [[alice, 'alice'], [bob, 'bob']]) {
 console.log('收款应用已绑定：alice / bob')
 
 const tasks = [
-  { kind: 'service', title: '陈家铺老屋 · 住一晚', description: '一晚含早粥，需提前三天预约，节假日不可用。土灶、天井、能看云海。', skills: [], area: '浙江松阳', rewardGrains: '80', address: '陈家铺村 17 号' },
-  { kind: 'service', title: '沙溪周五市集 · 半日向导', description: '周五上午 9 点戏台旁集合，带你认白族吃食与手艺，雨天照常。', skills: ['向导'], area: '云南大理', rewardGrains: '30' },
+  { kind: 'goods', category: '住宿', title: '陈家铺老屋 · 住一晚', description: '一晚含早粥，需提前三天预约。土灶、天井、能看云海。', area: '浙江松阳', rewardGrains: '80', address: '陈家铺村 17 号' },
+  { kind: 'goods', category: '餐饮', title: '沙溪周五市集 · 半日向导', description: '周五上午 9 点戏台旁集合，带你认白族吃食与手艺，雨天照常。', area: '云南大理', rewardGrains: '30' },
   { kind: 'task', title: '帮忙拍一组村口老屋的晨光照片', description: '早上七点前后，拍 8 张老屋立面与屋脊细节，附一段说明。照片要原图。', skills: ['摄影'], area: '浙江松阳', rewardGrains: '60' },
   { kind: 'task', title: '给红糖坊写一段产品文案', description: '今年冬至开锅，需要一段 200 字左右的介绍，要有工艺细节，不要空话。', skills: ['文案'], area: '浙江松阳', rewardGrains: '25' },
 ]
@@ -68,21 +68,43 @@ for (const t of tasks) {
 const open = await bob.call('GET', '/api/tasks?scope=open&kind=task')
 const target = open.json?.data?.[0]
 if (target) {
-  const r = await bob.call('POST', `/api/tasks/${target.id}/apply`, { message: '我就在松阳，早上有空。' })
-  console.log('bob 申请任务 ->', r.status === 200 ? 'ok' : r.text)
+  const r = await bob.call('POST', `/api/tasks/${target.id}/claim`)
+  console.log('bob 抢单 ->', r.status === 200 ? 'ok' : r.text)
+
+  // 走完整一笔：提交 → 见证 → 付稻米 → 完成
+  const up = await bob.call('POST', '/api/uploads', { dataUrl: photo(2) })
+  await bob.call('POST', `/api/tasks/${target.id}/submit`, { note: '拍了八张，选了屋脊与门环细节。', photos: [up.json.data.url] })
+  const wit = await alice.call('POST', `/api/tasks/${target.id}/witness`, { decision: 'pass' })
+  if (wit.status === 200) {
+    await payCheckout(alice, wit.json.data.checkoutUrl)
+    console.log(`任务「${target.title}」完成，alice 付给 bob ${target.rewardGrains} 稻米`)
+  } else console.log('见证失败:', wit.text)
 }
 
-/** 记录：建单 → 模拟收银台 → 回跳 → 落链 */
+// 买一单商品
+const goodsList = await bob.call('GET', '/api/tasks?scope=open&kind=goods')
+const goods = goodsList.json?.data?.[0]
+if (goods) {
+  const buy = await bob.call('POST', `/api/tasks/${goods.id}/buy`)
+  if (buy.status === 200) {
+    await payCheckout(bob, buy.json.data.checkoutUrl)
+    console.log(`bob 买下「${goods.title}」，付给 alice ${goods.rewardGrains} 稻米`)
+  } else console.log('购买失败:', buy.text)
+}
+
+/** 走一次模拟收银台 */
+async function payCheckout(c, checkoutUrl) {
+  const id = String(checkoutUrl).split('/').pop()
+  await c.call('POST', `/mock-checkout/${id}/pay`)
+  await c.call('GET', `/rice/return?rice_order_id=${id}`)
+}
+
+/** 手动补一条（交易之外的记录） */
 async function writeRecord(c, note, place, tags, photoIdx) {
   const up = await c.call('POST', '/api/uploads', { dataUrl: photo(photoIdx) })
   const r = await c.call('POST', '/api/records', { note, photos: [up.json.data.url], place, tags })
-  if (r.status === 201) return r.json.data
-  if (r.status !== 202) throw new Error('建单失败: ' + r.text)
-  const mockId = r.json.data.checkoutUrl.split('/').pop()
-  await c.call('POST', `/mock-checkout/${mockId}/pay`)
-  await c.call('GET', `/rice/return?rice_order_id=${mockId}`)
-  const list = await c.call('GET', '/api/records')
-  return (list.json.data || []).find((x) => x.note === note) ?? null
+  if (r.status !== 201) throw new Error('写入失败: ' + r.text)
+  return r.json.data
 }
 
 const rows = [

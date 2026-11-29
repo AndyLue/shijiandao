@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   address TEXT,
   reward_grains TEXT NOT NULL,
   kind TEXT NOT NULL DEFAULT 'task',
+  category TEXT,
   status TEXT NOT NULL DEFAULT 'open',
   payment_id TEXT,
   reject_count INTEGER NOT NULL DEFAULT 0,
@@ -233,6 +234,14 @@ CREATE TABLE IF NOT EXISTS records (
   place TEXT,
   tags_json TEXT NOT NULL DEFAULT '[]',
   hash TEXT NOT NULL,
+  ref_type TEXT,
+  ref_id TEXT,
+  title TEXT,
+  amount TEXT,
+  counterparty_id TEXT,
+  role TEXT,
+  source TEXT NOT NULL DEFAULT 'user',
+  updated_at TEXT,
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_records_user ON records(user_id, created_at DESC);

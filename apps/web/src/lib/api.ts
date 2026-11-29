@@ -47,23 +47,19 @@ export interface User {
 
 export interface Task {
   id: string; title: string; description: string; skills: string[]
+  category: string | null
   startAt: string | null; endAt: string | null; area: string | null; address: string | null
   rewardGrains: string
-  kind: 'task' | 'service'
+  kind: 'task' | 'goods'
   status: 'open' | 'in_progress' | 'submitted' | 'awaiting_payment' | 'completed' | 'cancelled'
   rejectCount: number; createdAt: string; submittedAt: string | null; finishedAt: string | null
   paymentId: string | null
   publisher: { id: string; nickname: string; handle: string; area: string | null; payeeReady: boolean }
   worker: null | { id: string; nickname: string; handle: string; area: string | null; payeeReady: boolean }
-  applicationCount: number
-  myApplication: { id: string; status: string } | null
-  canApply: boolean
+  canClaim: boolean
+  canBuy: boolean
   isPublisher: boolean
   isWorker: boolean
-  applications?: {
-    id: string; status: string; message: string; createdAt: string
-    user: { id: string; nickname: string; handle: string; payeeReady: boolean; skills: string[] }
-  }[]
   latestSubmission: null | { id: string; note: string; photos: string[]; hash: string; seq: number; createdAt: string }
   checkoutUrl?: string
 }

@@ -1,77 +1,74 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { api } from '../lib/api.ts'
 import { useAuth } from '../lib/auth.tsx'
 import { uploadImage } from '../lib/upload.ts'
 import type { RecordItem } from './Home.tsx'
 
-type Stats = { count: number; days: number; nickname: string | null; area: string | null } | null
+type Stats = { count: number; days: number; dealt: number; nickname: string | null; area: string | null } | null
+
+const dayKey = (iso: string) => iso.slice(0, 10)
+const dayLabel = (iso: string) => {
+  const d = new Date(iso)
+  return `${d.getMonth() + 1} 月 ${d.getDate()} 日`
+}
 
 export default function Chain() {
   const { user } = useAuth()
-  const [params] = useSearchParams()
   const [items, setItems] = useState<RecordItem[]>([])
   const [stats, setStats] = useState<Stats>(null)
-  const [open, setOpen] = useState(params.get('write') === '1')
+  const [open, setOpen] = useState(false)
   const [note, setNote] = useState('')
   const [place, setPlace] = useState('')
   const [photos, setPhotos] = useState<string[]>([])
-  const [tags, setTags] = useState<string[]>([])
-  const [busy, setBusy] = useState(false)
-  const [aiBusy, setAiBusy] = useState(false)
-  const [aiSource, setAiSource] = useState('')
   const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [patched, setPatched] = useState<string | null>(null)
   const [shareFor, setShareFor] = useState<{ id: string; url: string } | null>(null)
-  const paid = params.get('state') === 'paid'
+  const [params] = useSearchParams()
   const fileRef = useRef<HTMLInputElement>(null)
+  const patchRef = useRef<HTMLInputElement>(null)
+  const patchTarget = useRef<string | null>(null)
 
   const load = useCallback(async () => {
     try {
-      const list = await api.get<RecordItem[]>('/api/records')
-      setItems(list)
-      if (user) {
-        const chain = await api.get<{ stats: Stats }>('/api/chain')
-        setStats(chain.stats)
-      }
-    } catch { /* ignore */ }
-  }, [user])
-
+      const d = await api.get<{ items: RecordItem[]; stats: Stats }>('/api/chain')
+      setItems(d.items); setStats(d.stats)
+    } catch (e: any) { setError(e.message) }
+  }, [])
   useEffect(() => { void load() }, [load])
-
-  async function pickFiles(e: React.ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(e.target.files ?? []).slice(0, 9 - photos.length)
-    for (const f of files) {
-      try {
-        const r = await uploadImage(f)
-        setPhotos((p) => [...p, r.url])
-      } catch (err: any) { setError(err.message) }
-    }
-    if (fileRef.current) fileRef.current.value = ''
-  }
-
-  async function aiWrite() {
-    if (!note.trim()) return
-    setAiBusy(true); setError('')
-    try {
-      const r = await api.post<{ note: string; tags: string[]; reply: string; source: string }>('/api/ai/record', { text: note, place })
-      if (r.note) setNote(r.note)
-      if (r.tags?.length) setTags(r.tags)
-      setAiSource(r.source)
-    } catch (e: any) { setError(e.message) } finally { setAiBusy(false) }
-  }
+  useEffect(() => { if (user) setOpen(params.get('write') === '1') }, [params, user])
 
   async function submit() {
     setBusy(true); setError('')
     try {
-      const r = await api.post<any>('/api/records', { note, place, photos, tags })
-      if (r?.needsPayment) {
-        // 收款走 Rice 收银台，付完回跳 /rice/return 才落链
-        window.location.assign(r.checkoutUrl)
-        return
-      }
-      setNote(''); setPhotos([]); setTags([]); setOpen(false)
+      await api.post('/api/records', { note, place, photos })
+      setNote(''); setPhotos([]); setOpen(false)
       await load()
     } catch (e: any) { setError(e.message) } finally { setBusy(false) }
+  }
+
+  async function pickFiles(e: React.ChangeEvent<HTMLInputElement>) {
+    for (const f of Array.from(e.target.files ?? []).slice(0, 9 - photos.length)) {
+      try { const r = await uploadImage(f); setPhotos((p) => [...p, r.url]) } catch (err: any) { setError(err.message) }
+    }
+    if (fileRef.current) fileRef.current.value = ''
+  }
+
+  /** 补充照片：交易自动生成的记录，用户可以随时补 */
+  async function pickPatch(e: React.ChangeEvent<HTMLInputElement>) {
+    const id = patchTarget.current
+    if (!id) return
+    const urls: string[] = []
+    for (const f of Array.from(e.target.files ?? []).slice(0, 9)) {
+      try { const r = await uploadImage(f); urls.push(r.url) } catch (err: any) { setError(err.message) }
+    }
+    if (patchRef.current) patchRef.current.value = ''
+    if (!urls.length) return
+    try {
+      await api.patch(`/api/records/${id}`, { photos: urls })
+      setPatched(id); await load()
+    } catch (err: any) { setError(err.message) }
   }
 
   async function share(id: string) {
@@ -82,102 +79,90 @@ export default function Chain() {
     } catch (e: any) { setError(e.message) }
   }
 
-  const grouped = useMemo(() => {
-    const map = new Map<string, RecordItem[]>()
-    for (const it of items) {
-      const day = it.createdAt.slice(0, 10)
-      if (!map.has(day)) map.set(day, [])
-      map.get(day)!.push(it)
-    }
-    return [...map.entries()].sort((a, b) => b[0].localeCompare(a[0]))
-  }, [items])
+  const groups = items.reduce<Record<string, RecordItem[]>>((acc, r) => {
+    (acc[dayKey(r.createdAt)] ??= []).push(r); return acc
+  }, {})
+  const days = Object.keys(groups).sort((a, b) => (a < b ? 1 : -1))
 
   return (
     <div className="wrap page">
-      <header className="section-head">
-        <div><span className="eyebrow">实践链</span><h1>一条不可编辑的履历</h1></div>
-        <button className="btn btn-sm" onClick={() => setOpen((v) => !v)}>{open ? '收起' : '记一笔'}</button>
-      </header>
-
-      {paid && <p className="banner-ok">付款已确认，这条实践已经写进链里。</p>}
+      <section className="section-head">
+        <div><span className="eyebrow">实践链</span><h1>成交过的事，都在这里</h1></div>
+        {user && <button className="btn btn-sm" onClick={() => setOpen((v) => !v)}>{open ? '收起' : '补一条'}</button>}
+      </section>
+      <p className="muted small">交易成交时自动写链；照片和说明由你补，也可以让 AI 补。写进去的记录保留原始时间戳与哈希。</p>
 
       {stats && (
-        <div className="stat-row">
+        <section className="stat-row">
           <div><b>{stats.count}</b><span>条记录</span></div>
-          <div><b>{stats.days}</b><span>个日子</span></div>
-        </div>
+          <div><b>{stats.dealt}</b><span>笔成交</span></div>
+          <div><b>{stats.days}</b><span>天在链上</span></div>
+        </section>
       )}
 
       {open && (
         <section className="write-box">
-          {!user ? (
-            <p className="muted">登录后才能记一笔。<Link to="/login?next=/chain">去登录</Link></p>
-          ) : (
-            <>
-              <span className="eyebrow">记一笔</span>
-              <textarea rows={4} value={note} onChange={(e) => setNote(e.target.value)}
-                placeholder="今天做了什么？写具体一点：在哪、和谁、做了什么、结果如何。" />
-              <div className="row gap wrap" style={{ marginTop: 10 }}>
-                {photos.map((p) => <img key={p} src={p} className="thumb" alt="" />)}
-                <button type="button" className="thumb-add" onClick={() => fileRef.current?.click()}>+</button>
-                <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={pickFiles} />
-                <input value={place} onChange={(e) => setPlace(e.target.value)} placeholder="地点（可选）" style={{ maxWidth: 160 }} />
-                <button type="button" className="btn btn-ghost btn-sm" onClick={aiWrite} disabled={aiBusy || !note.trim()}>
-                  {aiBusy ? '正在写…' : 'AI 帮我写'}
-                </button>
-                {aiSource && <span className="muted small">{aiSource === 'rules' ? '规则整理' : 'Hermes · shijian'}</span>}
-              </div>
-              {tags.length > 0 && <div className="task-tags" style={{ marginTop: 8 }}>{tags.map((t) => <span key={t} className="tag">{t}</span>)}</div>}
-              {error && <p className="error">{error}</p>}
-              <div className="row gap" style={{ marginTop: 12 }}>
-                <button className="btn" onClick={submit} disabled={busy || note.trim().length < 8 || photos.length === 0}>
-                  {busy ? '提交中…' : `付款并存证（10 稻米 · ${photos.length}/9 张）`}
-                </button>
-                <span className="hint" style={{ margin: 0 }}>付款走 Rice 收银台；付完回跳才写入，写进去不可编辑。</span>
-              </div>
-            </>
-          )}
+          <div className="form">
+            <textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} placeholder="这条记录想留下什么？" />
+            <div className="row gap wrap">
+              {photos.map((p) => <img key={p} src={p} className="thumb" alt="" />)}
+              {photos.length < 9 && <button type="button" className="thumb-add" onClick={() => fileRef.current?.click()}>+</button>}
+              <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={pickFiles} />
+            </div>
+            <input value={place} onChange={(e) => setPlace(e.target.value)} placeholder="地点（可选）" />
+            {error && <p className="error">{error}</p>}
+            <button className="btn" onClick={submit} disabled={busy || note.trim().length < 4}>{busy ? '写入中…' : '写进链里'}</button>
+          </div>
         </section>
       )}
 
-      {items.length === 0 && <p className="muted small">还没有记录。第一条链，从你开始。</p>}
+      <input ref={patchRef} type="file" accept="image/*" multiple hidden onChange={pickPatch} />
 
-      {grouped.map(([day, list]) => (
-        <section key={day} className="timeline">
-          <div className="day-label">{day}</div>
-          {list.map((it) => (
-            <article key={it.id} className="record">
-              <div className="record-dot" />
-              <div className="record-body">
-                <div className="row between wrap">
-                  <div className="row gap center">
-                    <span className="record-author">{it.author.nickname}</span>
-                    {it.place && <span className="muted small">{it.place}</span>}
-                  </div>
-                  <span className="muted small">{new Date(it.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</span>
-                </div>
-                {it.photos.length > 0 && (
-                  <div className={`record-photos n${Math.min(it.photos.length, 3)}`}>
-                    {it.photos.slice(0, 3).map((p) => <a key={p} href={p} target="_blank" rel="noreferrer"><img src={p} alt="" /></a>)}
-                  </div>
-                )}
-                <p className="record-text">{it.note}</p>
-                <div className="row between wrap record-foot">
-                  <span className="hash">存证 {it.hash.slice(0, 16)}…</span>
-                  <div className="row gap center">
-                    {shareFor?.id === it.id ? (
-                      <>
-                        <span className="muted small">已复制</span>
+      {days.length === 0 && <p className="muted small">还没有记录。去市场成交一笔，链就会自己长出来。</p>}
+
+      {days.map((day) => (
+        <section key={day} className="day">
+          <h2 className="day-label">{dayLabel(groups[day][0].createdAt)}</h2>
+          <div className="timeline">
+            {groups[day].map((it) => (
+              <article key={it.id} className="tl-item">
+                <span className="tl-dot" />
+                <div className="record-card">
+                  {it.amount && (
+                    <div className="record-deal">
+                      <span className={it.role === 'earned' ? 'deal-in' : 'deal-out'}>
+                        {it.role === 'earned' ? '+' : '−'}{it.amount} 稻米
+                      </span>
+                      <span className="muted small">{it.role === 'earned' ? `来自 ${it.counterparty}` : `付给 ${it.counterparty}`}</span>
+                      {it.refType === 'goods' && <span className="tag">商品</span>}
+                      {it.refType === 'task' && <span className="tag">任务</span>}
+                    </div>
+                  )}
+                  {it.photos.length > 0 && (
+                    <div className="record-photos">
+                      {it.photos.slice(0, 3).map((p) => <a key={p} href={p} target="_blank" rel="noreferrer"><img src={p} alt="" /></a>)}
+                    </div>
+                  )}
+                  <p className="record-note">{it.note}</p>
+                  <div className="row between wrap record-foot">
+                    <span className="hash">存证 {it.hash.slice(0, 16)}…</span>
+                    <div className="row gap center">
+                      {it.isMine && (
+                        <button className="mini-btn" onClick={() => { patchTarget.current = it.id; patchRef.current?.click() }}>
+                          {patched === it.id ? '已补充' : '补照片'}
+                        </button>
+                      )}
+                      {shareFor?.id === it.id ? (
                         <a className="mini-link" href={shareFor.url} target="_blank" rel="noreferrer">打开发布页 ↗</a>
-                      </>
-                    ) : (
-                      <button className="mini-btn" onClick={() => share(it.id)}>分享到广场</button>
-                    )}
+                      ) : (
+                        <button className="mini-btn" onClick={() => share(it.id)}>分享到广场</button>
+                      )}
+                    </div>
                   </div>
                 </div>
-              </div>
-            </article>
-          ))}
+              </article>
+            ))}
+          </div>
         </section>
       ))}
     </div>

@@ -75,15 +75,40 @@ export async function settlePayment(paymentId: string, payerId: string) {
     let resultId = row.result_id
     if (Number(upd.changes) > 0) {
       const payload = JSON.parse(row.payload_json || '{}')
-      if (row.kind === 'task') {
+      if (row.kind === 'task' || row.kind === 'goods') {
+        const task = db.prepare('SELECT * FROM tasks WHERE id = ?').get(payload.taskId) as any
         db.prepare(`UPDATE tasks SET status = 'completed', finished_at = ?, payment_id = ? WHERE id = ? AND status = 'awaiting_payment'`)
           .run(nowIso(), row.id, payload.taskId)
         db.prepare('INSERT INTO task_events (id, task_id, actor_id, kind, payload_json, created_at) VALUES (?,?,?,?,?,?)')
           .run(uid('tev'), payload.taskId, row.user_id, 'paid', JSON.stringify({ amount: row.amount, paymentId: row.id }), nowIso())
+
+        if (task) {
+          const isGoods = (task.kind ?? 'task') === 'goods'
+          const earner = isGoods ? task.publisher_id : task.accepted_by
+          const payer = isGoods ? row.user_id : task.publisher_id
+          const place = task.area ?? null
+          // 收款方：得到稻米
+          createRecord({
+            userId: earner,
+            note: isGoods
+              ? `卖出「${task.title}」，收下 ${row.amount} 稻米。`
+              : `完成了「${task.title}」，收下 ${row.amount} 稻米。`,
+            place, tags: JSON.parse(task.skills_json || '[]'),
+            refType: isGoods ? 'goods' : 'task', refId: task.id, title: task.title,
+            amount: row.amount, counterpartyId: payer, role: 'earned', source: 'system',
+          })
+          // 付款方：付出稻米
+          createRecord({
+            userId: payer,
+            note: isGoods
+              ? `买下「${task.title}」，付出 ${row.amount} 稻米。`
+              : `为「${task.title}」付了 ${row.amount} 稻米。`,
+            place, tags: [],
+            refType: isGoods ? 'goods' : 'task', refId: task.id, title: task.title,
+            amount: row.amount, counterpartyId: earner, role: 'paid', source: 'system',
+          })
+        }
         resultId = payload.taskId
-      } else if (row.kind === 'record') {
-        const record = createRecord({ userId: row.user_id, ...payload })
-        resultId = record.id
       }
       db.prepare('UPDATE payments SET result_id = ? WHERE id = ?').run(resultId, row.id)
     }

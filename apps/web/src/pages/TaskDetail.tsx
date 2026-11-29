@@ -16,7 +16,6 @@ export default function TaskDetail() {
   const [note, setNote] = useState('')
   const [photos, setPhotos] = useState<string[]>([])
   const [rejectReason, setRejectReason] = useState('')
-  const [applyMsg, setApplyMsg] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
   const state = params.get('state')
 
@@ -37,7 +36,6 @@ export default function TaskDetail() {
     if (fileRef.current) fileRef.current.value = ''
   }
 
-  /** 见证通过：后端生成付款单（收款方=完成者），这里直接带发布者去收银台 */
   async function witnessPass() {
     setBusy(true); setError('')
     try {
@@ -47,18 +45,10 @@ export default function TaskDetail() {
     } catch (e: any) { setError(e.message); setBusy(false) }
   }
 
-  async function buy() {
+  async function checkout(path: string) {
     setBusy(true); setError('')
     try {
-      const r = await api.post<{ checkoutUrl: string }>(`/api/tasks/${id}/buy`)
-      window.location.assign(r.checkoutUrl)
-    } catch (e: any) { setError(e.message); setBusy(false) }
-  }
-
-  async function pay() {
-    setBusy(true); setError('')
-    try {
-      const r = await api.post<{ checkoutUrl: string }>(`/api/tasks/${id}/pay`)
+      const r = await api.post<{ checkoutUrl: string }>(path)
       window.location.assign(r.checkoutUrl)
     } catch (e: any) { setError(e.message); setBusy(false) }
   }
@@ -66,18 +56,18 @@ export default function TaskDetail() {
   if (error && !task) return <div className="wrap page"><p className="muted">{error}</p></div>
   if (!task) return <div className="wrap page"><p className="muted">正在打开…</p></div>
   const t = task
+  const isGoods = t.kind === 'goods'
 
   return (
     <div className="wrap page">
-      <nav className="crumb"><Link to="/tasks">{t.kind === 'service' ? '服务' : '任务'}</Link><span>/</span><span>{t.title}</span></nav>
-
-      {state === 'paid' && <p className="banner-ok">稻米已经付给完成者，任务完成。</p>}
+      <nav className="crumb"><Link to="/tasks">{isGoods ? '商品' : '任务'}</Link><span>/</span><span>{t.title}</span></nav>
+      {state === 'paid' && <p className="banner-ok">稻米已付给对方，这笔交易已经记进双方的实践链。</p>}
 
       <div className="detail-grid">
         <div>
           <div className="row between">
             <span className={`chip ${t.status === 'completed' ? 'chip-ok' : t.status === 'awaiting_payment' ? 'chip-wait' : 'chip-rice'}`}>
-              {STATUS_LABEL[t.status] ?? t.status}
+              {t.category ?? STATUS_LABEL[t.status]}
             </span>
             <span className="muted small">{new Date(t.createdAt).toLocaleString('zh-CN')}</span>
           </div>
@@ -89,10 +79,10 @@ export default function TaskDetail() {
           <p className="task-desc-lg">{t.description}</p>
 
           <dl className="meta-grid">
-            <div><dt>奖励</dt><dd><Money value={t.rewardGrains} /></dd></div>
-            <div><dt>发布者</dt><dd>{t.publisher.nickname}</dd></div>
-            <div><dt>接单者</dt><dd>{t.worker ? t.worker.nickname : '还没人选'}</dd></div>
-            <div><dt>收款能力</dt><dd>{t.worker ? (t.worker.payeeReady ? '已绑定收款应用' : '未绑定') : '—'}</dd></div>
+            <div><dt>{isGoods ? '售价' : '赏金'}</dt><dd><Money value={t.rewardGrains} /></dd></div>
+            <div><dt>{isGoods ? '提供者' : '发布者'}</dt><dd>{t.publisher.nickname}</dd></div>
+            <div><dt>{isGoods ? '买家' : '接单人'}</dt><dd>{t.worker ? t.worker.nickname : (isGoods ? '还没人买' : '还没人抢')}</dd></div>
+            <div><dt>收款能力</dt><dd>{t.worker?.payeeReady || t.publisher.payeeReady ? '已绑定收款应用' : '未绑定'}</dd></div>
           </dl>
 
           {t.latestSubmission && (
@@ -108,43 +98,29 @@ export default function TaskDetail() {
         </div>
 
         <aside className="side">
-          {t.isPublisher && t.applications && t.applications.length > 0 && (
-            <section className="panel">
-              <span className="eyebrow">申请人（{t.applications.length}）</span>
-              {t.applications.map((a) => (
-                <div key={a.id} className="applicant">
-                  <div>
-                    <div className="applicant-name">{a.user.nickname}</div>
-                    <div className="muted small">{a.user.payeeReady ? '可收款' : '未绑定收款应用'}</div>
-                    {a.message && <p className="small">{a.message}</p>}
-                  </div>
-                  {t.status === 'open'
-                    ? <button className="btn btn-sm" disabled={busy} onClick={() => act(() => api.post(`/api/tasks/${t.id}/select`, { applicationId: a.id }))}>选他</button>
-                    : <span className={`chip ${a.status === 'selected' ? 'chip-ok' : 'chip-mute'}`}>{a.status === 'selected' ? '已选中' : '未选中'}</span>}
-                </div>
-              ))}
-            </section>
-          )}
-
           <section className="panel">
             <span className="eyebrow">操作</span>
 
-            {t.kind === 'service' && !t.isPublisher && t.status === 'open' && (
+            {t.canClaim && (
               <div className="stack">
-                <p className="muted small">直接付稻米给提供者，付款后即完成。</p>
-                <button className="btn" disabled={busy} onClick={buy}>{busy ? '正在打开…' : `立即购买 · ${t.rewardGrains} 稻米`}</button>
+                <button className="btn" disabled={busy}
+                  onClick={() => act(() => api.post(`/api/tasks/${t.id}/claim`))}>
+                  {busy ? '抢单中…' : '抢单 · 我来做'}
+                </button>
+                <p className="hint">先到先得。抢到后你会进入「进行中」，交付成果等发布者见证。</p>
               </div>
             )}
 
-            {t.kind !== 'service' && t.canApply && (
+            {t.canBuy && (
               <div className="stack">
-                <textarea rows={3} value={applyMsg} onChange={(e) => setApplyMsg(e.target.value)} placeholder="为什么你合适（可选）" />
-                <button className="btn" disabled={busy} onClick={() => act(() => api.post(`/api/tasks/${t.id}/apply`, { message: applyMsg }))}>申请接单</button>
+                <button className="btn" disabled={busy} onClick={() => checkout(`/api/tasks/${t.id}/buy`)}>
+                  {busy ? '正在打开…' : `用稻米买 · ${t.rewardGrains} 稻米`}
+                </button>
+                <p className="hint">付完即成交，稻米直接进提供者的收款钱包。</p>
               </div>
             )}
-            {t.myApplication && <p className="muted small">你已申请：{t.myApplication.status === 'pending' ? '等待发布者确认' : t.myApplication.status}</p>}
 
-            {t.isWorker && ['in_progress', 'submitted'].includes(t.status) && (
+            {t.isWorker && !isGoods && ['in_progress', 'submitted'].includes(t.status) && (
               <div className="stack">
                 <textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} placeholder="说明你交付了什么" />
                 <div className="row gap wrap">
@@ -165,24 +141,27 @@ export default function TaskDetail() {
                 <input value={rejectReason} onChange={(e) => setRejectReason(e.target.value)} placeholder="驳回理由（至少 4 字）" />
                 <button className="btn btn-ghost" disabled={busy || rejectReason.trim().length < 4}
                   onClick={() => act(() => api.post(`/api/tasks/${t.id}/witness`, { decision: 'reject', reason: rejectReason }))}>
-                  驳回，让对方修改
+                  驳回，让他改
                 </button>
-                <p className="hint">通过后会跳 Rice 收银台，稻米直接进完成者的收款钱包。</p>
               </div>
             )}
 
             {t.isPublisher && t.status === 'awaiting_payment' && (
               <div className="stack">
-                <p className="muted small">已生成付款单，等你去收银台支付 {t.rewardGrains} 稻米。</p>
-                <button className="btn" disabled={busy} onClick={pay}>{busy ? '正在打开…' : '去收银台付款'}</button>
+                <p className="muted small">付款单已生成，去收银台付 {t.rewardGrains} 稻米。</p>
+                <button className="btn" disabled={busy} onClick={() => checkout(`/api/tasks/${t.id}/pay`)}>
+                  {busy ? '正在打开…' : '去收银台付款'}
+                </button>
               </div>
             )}
 
             {t.isPublisher && t.status === 'open' && (
-              <button className="btn btn-ghost" disabled={busy} onClick={() => act(() => api.post(`/api/tasks/${t.id}/cancel`))}>取消任务</button>
+              <button className="btn btn-ghost" disabled={busy} onClick={() => act(() => api.post(`/api/tasks/${t.id}/cancel`))}>
+                {isGoods ? '下架' : '取消任务'}
+              </button>
             )}
 
-            {t.status === 'completed' && <p className="muted small">已完成，稻米已付给 {t.worker?.nickname}。</p>}
+            {t.status === 'completed' && <p className="muted small">已完成，双方实践链各多一条记录。</p>}
             {error && <p className="error">{error}</p>}
           </section>
         </aside>
