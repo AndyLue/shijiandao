@@ -28,6 +28,7 @@ export default function Me() {
   const [payee, setPayee] = useState<PayeeInfo | null>(null)
   const [payeeForm, setPayeeForm] = useState({ appId: '', credential: '', walletId: '', pointId: '' })
   const [payeeMsg, setPayeeMsg] = useState('')
+  const [stats, setStats] = useState<any>(null)
 
   useEffect(() => {
     if (!user) return
@@ -38,6 +39,7 @@ export default function Me() {
     api.get<Task[]>('/api/tasks?scope=published').then(setPublished).catch(() => {})
     api.get<Task[]>('/api/tasks?scope=claimed').then(setClaimed).catch(() => {})
     api.get<Order[]>('/api/orders?role=buyer').then(setOrders).catch(() => {})
+    if (user?.isAdmin) api.get<any>('/api/admin/stats').then(setStats).catch(() => {})
   }, [user])
 
   if (!loading && !user) {
@@ -84,6 +86,33 @@ export default function Me() {
         </div>
         <button className="btn btn-ghost btn-sm" onClick={() => setEditing((v) => !v)}>{editing ? '取消' : '编辑'}</button>
       </section>
+
+      {user.isAdmin && stats && (
+        <section className="admin-box">
+          <div className="admin-head">
+            <span className="chip chip-brand">管理员</span>
+            <span className="muted small">只读概况，用于核对数据有没有跑通</span>
+          </div>
+          <div className="admin-grid">
+            {([
+              ['用户', stats.users],
+              ['待接任务', stats.tasks.open],
+              ['进行中', stats.tasks.running],
+              ['已完成', stats.tasks.completed],
+              ['在售商品', stats.goods.onSale],
+              ['成交单', stats.orders],
+              ['链上记录', stats.records],
+              ['待付/已付', `${stats.payments.pending}/${stats.payments.paid}`],
+              ['稻米流水', stats.payments.volume],
+            ] as [string, number | string][]).map(([k, v]) => (
+              <div key={k} className="admin-stat">
+                <b>{v}</b>
+                <span>{k}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {editing && (
         <section className="write-box">

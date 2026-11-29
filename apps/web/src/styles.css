@@ -426,3 +426,12 @@ textarea { resize: vertical; line-height: 1.65; }
   .cover-pick { width: 100%; aspect-ratio: 16 / 9; }
   .row2 { flex-direction: column; }
 }
+
+/* ---------- 管理员概况 ---------- */
+.admin-box { margin: 18px 0 8px; padding: 16px 18px; border: 1px solid var(--line); background: #fbf9f2; }
+.admin-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.admin-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(78px, 1fr)); gap: 12px; }
+.admin-stat { display: flex; flex-direction: column; gap: 2px; }
+.admin-stat b { font-size: 22px; font-family: Arial, sans-serif; letter-spacing: -.02em; }
+.admin-stat span { font-size: 11.5px; color: var(--muted); }
+.chip-brand { background: #efe6ff; color: #5b3ba8; border: 1px solid #ded0fb; padding: 2px 8px; font-size: 11px; }

@@ -96,6 +96,7 @@ export default function Login() {
           <div className="row gap">
             <button className="btn btn-ghost btn-sm" onClick={() => quick('alice')} disabled={busy}>alice（发布者）</button>
             <button className="btn btn-ghost btn-sm" onClick={() => quick('bob')} disabled={busy}>bob（接单者）</button>
+            <button className="btn btn-ghost btn-sm" onClick={() => quick('admin')} disabled={busy}>admin（管理员）</button>
           </div>
           <p className="hint">生产环境（NODE_ENV=production）会强制关闭开发登录。</p>
         </div>

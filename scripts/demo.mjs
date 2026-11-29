@@ -112,6 +112,11 @@ async function writeRecord(c, note, place, tags, photoIdx) {
   return r.json.data
 }
 
+// 管理员账号（只读概况用；普通功能与普通用户一致）
+const admin = await client()
+const al = await admin.call('POST', '/api/auth/dev-login', { handle: 'admin' })
+console.log('管理员 admin ->', al.status === 200 ? 'ok' : al.text)
+
 const rows = [
   [alice, '在陈家铺守了一锅红糖，从榨汁到起沙三个小时，老师傅说火候看泡沫的颜色。', '浙江松阳', ['手艺'], 1],
   [bob, '带三个孩子编了一下午竹篮，最小的那个编反了三次，最后自己笑出声。', '浙江临安', ['竹编'], 3],
