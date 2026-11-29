@@ -195,7 +195,7 @@ const mtId = mt.json?.data?.id
 const mm = await A.call('GET', `/api/tasks/${mtId}/matches`)
 const mmList = mm.json?.data ?? []
 check('发布任务能算出定向推荐', mmList.some((c) => String(c.reason).includes('摄影')), JSON.stringify(mmList))
-check('推荐里不含发布者本人', !mmList.some((c) => c.handle === 'alice'))
+check('推荐里不含发布者本人', !mmList.some((c) => c.handle === `pa_${stamp}`), JSON.stringify(mmList.map((c) => c.handle)))
 
 /* ---------- 智能体接口 ---------- */
 const badKey = await fetch(BASE + '/api/agent/me?handle=x', { headers: { 'x-agent-key': 'wrong' } })

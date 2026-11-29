@@ -13,10 +13,9 @@ import { createRecord } from './records.ts'
 export function payeeCredential(payeeUserId: string | null): string | undefined {
   if (!payeeUserId) return undefined // 平台自己的应用凭证
   const u = db.prepare('SELECT payee_credential FROM users WHERE id = ?').get(payeeUserId) as any
-  if (!u?.payee_credential) {
-    if (config.rice.mock) return undefined // 模拟环境不校验凭证
-    throw Object.assign(new Error('收款方还没有绑定收款应用'), { code: 'PAYEE_NOT_BOUND', statusCode: 422 })
-  }
+  // 用户没绑定自己的收款应用时，回退到平台应用（时鉴DAO）收款：
+  // 钱进平台钱包，账上仍记在 payee_user_id 名下（链记录、订单都按这个人算）
+  if (!u?.payee_credential) return undefined
   return u.payee_credential
 }
 
