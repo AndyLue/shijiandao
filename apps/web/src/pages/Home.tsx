@@ -6,7 +6,7 @@ import { Money, CTA } from '../components/Bits.tsx'
 
 export interface RecordItem {
   id: string; note: string; photos: string[]; place: string | null; tags: string[]
-  hash: string; createdAt: string; witnessCount: number; witnessed: boolean; isMine: boolean
+  hash: string; createdAt: string; isMine: boolean
   author: { id: string; nickname: string; handle: string; area: string | null; skills: string[] }
 }
 
@@ -28,7 +28,7 @@ export default function Home() {
         <div className="hero-eyebrow">时鉴 DAO · 实践与互鉴</div>
         <h1>做过的事，<br />留成一条链。</h1>
         <p className="lede">
-          你拍下、写下、被人见证——三段就成链。稻米不靠发放，靠别人愿意为你的实践付一次。
+          你拍下、写下、盖上时间戳——三段就成链。稻米不靠发放，靠别人愿意为你的实践付一次。
           不可提现，只能换村里真实的一晚、一餐、一门手艺。
         </p>
         <div className="row gap" style={{ marginTop: 18 }}>
@@ -58,7 +58,7 @@ export default function Home() {
               <div>
                 <div className="row between">
                   <span className="muted small">{r.author.nickname}{r.place ? ` · ${r.place}` : ''}</span>
-                  <span className="muted small">{r.witnessCount} 人互鉴</span>
+                  <span className="muted small">{new Date(r.createdAt).toLocaleDateString('zh-CN')}</span>
                 </div>
                 <p className="record-note">{r.note.slice(0, 68)}{r.note.length > 68 ? '…' : ''}</p>
               </div>
@@ -85,8 +85,8 @@ export default function Home() {
 
       <section className="section how">
         <div className="how-item"><span className="num">01</span><h3>记一笔</h3><p>照片 + 一段话，服务端打时间戳并对照片做 sha256，写进不可编辑的链。</p></div>
-        <div className="how-item"><span className="num">02</span><h3>被互鉴</h3><p>别人点一次互鉴，这条记录多一分可信。信任不靠自吹，靠别人愿意作证。</p></div>
-        <div className="how-item"><span className="num">03</span><h3>换一份真实</h3><p>稻米被兑换时先托管，提供方核销才到账；7 天没核销自动结算，拒绝就退回。</p></div>
+        <div className="how-item"><span className="num">02</span><h3>存证</h3><p>照片与正文一起做 sha256，时间戳由服务端给。写进去就改不了，删不掉。</p></div>
+        <div className="how-item"><span className="num">03</span><h3>换一份真实</h3><p>稻米兑换权益时先托管，提供方核销才到账；7 天没核销自动结算，拒绝就退回。</p></div>
       </section>
     </div>
   )

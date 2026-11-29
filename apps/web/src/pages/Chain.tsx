@@ -5,7 +5,7 @@ import { useAuth } from '../lib/auth.tsx'
 import { uploadImage } from '../lib/upload.ts'
 import type { RecordItem } from './Home.tsx'
 
-type Stats = { count: number; days: number; witnesses: number; nickname: string | null; area: string | null } | null
+type Stats = { count: number; days: number; nickname: string | null; area: string | null } | null
 
 export default function Chain() {
   const { user } = useAuth()
@@ -67,14 +67,6 @@ export default function Chain() {
     } catch (e: any) { setError(e.message) } finally { setBusy(false) }
   }
 
-  async function witness(id: string) {
-    if (!user) return
-    try {
-      const r = await api.post<{ witnessCount: number }>(`/api/records/${id}/witness`)
-      setItems((list) => list.map((x) => x.id === id ? { ...x, witnessCount: r.witnessCount, witnessed: true } : x))
-    } catch (e: any) { setError(e.message) }
-  }
-
   const grouped = useMemo(() => {
     const map = new Map<string, RecordItem[]>()
     for (const it of items) {
@@ -96,7 +88,6 @@ export default function Chain() {
         <div className="stat-row">
           <div><b>{stats.count}</b><span>条记录</span></div>
           <div><b>{stats.days}</b><span>个日子</span></div>
-          <div><b>{stats.witnesses}</b><span>次互鉴</span></div>
         </div>
       )}
 
@@ -156,14 +147,7 @@ export default function Chain() {
                 <p className="record-text">{it.note}</p>
                 <div className="row between wrap record-foot">
                   <span className="hash">存证 {it.hash.slice(0, 16)}…</span>
-                  <button
-                    className={`wit-btn ${it.witnessed ? 'on' : ''}`}
-                    onClick={() => witness(it.id)}
-                    disabled={!user || it.isMine || it.witnessed}
-                    title={it.isMine ? '不能互鉴自己' : ''}
-                  >
-                    {it.witnessed ? '已互鉴' : `互鉴 ${it.witnessCount || ''}`}
-                  </button>
+                  <span className="muted small">{new Date(it.createdAt).toLocaleDateString('zh-CN')}</span>
                 </div>
               </div>
             </article>

@@ -95,17 +95,8 @@ const rec = await a.call('POST', '/api/records', { note: '冒烟测试记录：�
 check('写一条实践记录（带存证哈希）', rec.status === 201 && /^[0-9a-f]{64}$/.test(rec.json?.data?.hash ?? ''), rec.text.slice(0, 120))
 const recId = rec.json?.data?.id
 
-const selfWit = await a.call('POST', `/api/records/${recId}/witness`)
-check('不能互鉴自己的记录（403）', selfWit.status === 403)
-
-const wit = await b.call('POST', `/api/records/${recId}/witness`)
-check('他人互鉴成功', wit.status === 200 && wit.json?.data?.witnessCount === 1)
-
-const witAgain = await b.call('POST', `/api/records/${recId}/witness`)
-check('重复互鉴被拒（409）', witAgain.status === 409)
-
 const chain = await a.call('GET', '/api/chain')
-check('实践链按人聚合（含统计）', chain.json?.data?.stats?.count >= 1 && chain.json?.data?.stats?.witnesses >= 1, JSON.stringify(chain.json?.data?.stats))
+check('实践链按人聚合（含统计）', chain.json?.data?.stats?.count >= 1, JSON.stringify(chain.json?.data?.stats))
 
 const share = await a.call('GET', `/api/share/right/${rightId}/text`)
 const text = share.json?.data?.text ?? ''

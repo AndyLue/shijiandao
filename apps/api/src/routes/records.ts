@@ -1,17 +1,12 @@
 import { createHash } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
 import { db, nowIso, uid } from '../db.ts'
-import { notify } from '../notify.ts'
 import { currentUser } from '../session.ts'
 
 const fail = (reply: any, s: number, code: string, msg: string) =>
   reply.code(s).send({ ok: false, error: { code, message: msg } })
 
 function view(r: any, me: any) {
-  const w = db.prepare('SELECT COUNT(*) AS n FROM record_witness WHERE record_id = ?').get(r.id) as any
-  const mine = me
-    ? db.prepare('SELECT id FROM record_witness WHERE record_id = ? AND user_id = ?').get(r.id, me.id)
-    : null
   return {
     id: r.id,
     note: r.note,
@@ -24,8 +19,6 @@ function view(r: any, me: any) {
       id: r.user_id, nickname: r.nickname ?? r.handle, handle: r.handle,
       area: r.area, skills: JSON.parse(r.skills_json || '[]'),
     },
-    witnessCount: Number(w?.n ?? 0),
-    witnessed: !!mine,
     isMine: !!me && r.user_id === me.id,
   }
 }
@@ -71,23 +64,6 @@ export async function recordRoutes(app: FastifyInstance) {
     return reply.code(201).send({ ok: true, data: view(row, me) })
   })
 
-  app.post('/api/records/:id/witness', async (req, reply) => {
-    const me = currentUser(req)
-    if (!me) return fail(reply, 401, 'UNAUTHORIZED', '请先登录')
-    const { id } = req.params as { id: string }
-    const rec = db.prepare('SELECT * FROM records WHERE id = ?').get(id) as any
-    if (!rec) return fail(reply, 404, 'NOT_FOUND', '记录不存在')
-    if (rec.user_id === me.id) return fail(reply, 403, 'SELF_WITNESS', '不能互鉴自己的记录')
-    const exists = db.prepare('SELECT id FROM record_witness WHERE record_id = ? AND user_id = ?').get(id, me.id)
-    if (exists) return fail(reply, 409, 'ALREADY_WITNESSED', '你已经互鉴过了')
-
-    db.prepare('INSERT INTO record_witness (id, record_id, user_id, created_at) VALUES (?,?,?,?)')
-      .run(uid('wit'), id, me.id, nowIso())
-    notify(rec.user_id, 'witness', '有人互鉴了你的记录', `${me.nickname ?? me.handle} 见证了这条实践`, { type: 'record', id })
-    const w = db.prepare('SELECT COUNT(*) AS n FROM record_witness WHERE record_id = ?').get(id) as any
-    return { ok: true, data: { witnessCount: Number(w.n), witnessed: true } }
-  })
-
   app.get('/api/chain/:userId?', async (req) => {
     const me = currentUser(req)
     const q = req.query as any
@@ -95,8 +71,6 @@ export async function recordRoutes(app: FastifyInstance) {
     if (!targetId) return { ok: true, data: { records: [], stats: null } }
     const rows = db.prepare(`${SELECT} WHERE r.user_id = ? ORDER BY r.created_at DESC LIMIT 200`).all(targetId) as any[]
     const u = db.prepare('SELECT * FROM users WHERE id = ?').get(targetId) as any
-    const wit = db.prepare('SELECT COUNT(*) AS n FROM record_witness w JOIN records r ON r.id = w.record_id WHERE r.user_id = ?')
-      .get(targetId) as any
     return {
       ok: true,
       data: {
@@ -104,7 +78,6 @@ export async function recordRoutes(app: FastifyInstance) {
         stats: {
           count: rows.length,
           days: new Set(rows.map((r) => r.created_at.slice(0, 10))).size,
-          witnesses: Number(wit?.n ?? 0),
           nickname: u?.nickname ?? null,
           area: u?.area ?? null,
         },

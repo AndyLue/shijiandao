@@ -91,7 +91,7 @@ export default function Me() {
             <li key={r.id}>
               <div className="row between">
                 <div>{r.note.slice(0, 40)}{r.note.length > 40 ? '…' : ''}</div>
-                <span className="muted small">{r.witnessCount} 互鉴</span>
+                <span className="muted small">{new Date(r.createdAt).toLocaleDateString('zh-CN')}</span>
               </div>
             </li>
           ))}

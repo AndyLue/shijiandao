@@ -4,7 +4,7 @@
 >
 > **用时间去见证，用互鉴建立信任，用平权保证每个人都有机会。**
 
-本期是 48 小时比赛版：只做能演示的五个亮点 —— 实践链 / 互鉴 / 权益兑换核销 / 真实稻米支付 / 智能体。
+本期是 48 小时比赛版：只做能演示的四个亮点 —— 实践链 / 权益兑换核销 / 真实稻米支付 / 智能体。
 任务体系与运营后台的代码保留在仓库里，默认关闭（`ENABLE_TASKS=1` / `ENABLE_ADMIN=1` 才挂载）。
 
 ---
@@ -17,7 +17,7 @@ cp .env.example .env       # 默认 DEV_LOGIN=1 + RICE_MOCK=1，无凭证也能�
 pnpm dev                   # API :8788 / Web :5174
 
 node scripts/demo.mjs      # 造演示数据：3 账户 + 3 权益 + 5 条记录 + 互鉴
-node scripts/smoke.mjs     # 21 项端到端断言（会写入测试数据）
+node scripts/smoke.mjs     # 18 项端到端断言（会写入测试数据）
 ```
 
 打开 http://localhost:5174 → 右上「登录」→ **alice / bob / carol**。
@@ -35,9 +35,6 @@ node scripts/smoke.mjs     # 21 项端到端断言（会写入测试数据）
 
 ```
 记一笔 ──→ 照片 + 正文 + 时间戳 → sha256 存证 → 不可编辑的实践链
-             ↑
-        别人点一次互鉴（一人一次、不能自证）
-             ↓
 稻米 ──→ 兑换权益（进托管）──→ 提供方核销 ──→ 到账
                               ↘ 7 天未核销 → 自动核销结算
                               ↘ 拒绝核销 → 原路退回
@@ -113,7 +110,7 @@ HERMES_MODEL=deepseek-v4-flash
 | 路由 | 内容 |
 | --- | --- |
 | `/` | 首页：主张 + 最新 4 条记录 + 4 个权益 + 三步说明 |
-| `/chain` | 实践链：统计 + 记一笔（照片/地点/AI 帮我写）+ 按天时间轴 + 互鉴 |
+| `/chain` | 实践链：统计 + 记一笔（照片/地点/AI 帮我写）+ 按天时间轴 |
 | `/rights` | 权益市场 / 我提供的（核销码）/ 我的兑换 |
 | `/rights/new` | 提供权益 |
 | `/wallet` | 余额、托管中、本月收支、流水、充值 |
@@ -131,7 +128,6 @@ users            账户（(xjdao_issuer, xjdao_sub) 唯一）
 sessions         本地会话
 login_attempts   PKCE state / verifier
 records          实践记录（photos_json, tags_json, hash, created_at）
-record_witness   互鉴（(record_id, user_id) 唯一）
 rights           权益
 redemptions      兑换（code 唯一：paid / redeemed / rejected）
 rice_entries     稻米流水（idem_key 唯一）
@@ -173,11 +169,10 @@ MERCHANT_RETURN_URL=https://your-domain.com/rice/return
 
 ## 9. 验收
 
-`node scripts/smoke.mjs` → 21/21：
+`node scripts/smoke.mjs` → 18/18：
 
 ```
 登录 → 发米 → 提供权益 → 不能兑换自己的 → 余额不足被拒 → 兑换（托管）
 → 非提供方核销 403 → 提供方核销 → 到账 → 重复核销 409
-→ 写记录（hash 64）→ 不能自证 403 → 他人互鉴 → 重复互鉴 409
-→ 实践链统计 → 分享 ≤300 → 充值建单 → 智能体探活 → 未登录 401
+→ 写记录（hash 64）→ 实践链统计 → 分享 ≤300 → 充值建单 → 智能体探活 → 未登录 401
 ```

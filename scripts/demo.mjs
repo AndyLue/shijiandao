@@ -80,11 +80,4 @@ const bobRec = await bob.call('POST', '/api/records', {
 })
 console.log('bob 记录 ->', bobRec.status === 201 ? 'ok' : bobRec.text)
 
-// 互相见证
-const feed = await carol.call('GET', '/api/records')
-for (const rec of (feed.json?.data ?? []).slice(0, 2)) {
-  const r = await carol.call('POST', `/api/records/${rec.id}/witness`)
-  console.log(`carol 互鉴「${rec.note.slice(0, 10)}…」 ->`, r.status === 200 ? `count=${r.json.data.witnessCount}` : r.text)
-}
-
 console.log('\n完成。用 alice / bob / carol 登录体验。')
