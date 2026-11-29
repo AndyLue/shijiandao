@@ -21,6 +21,7 @@ export default function TaskDetail() {
   const justShared = params.get('share') === '1'
   const [shareMsg, setShareMsg] = useState('')
   const [shareText, setShareText] = useState('')
+  const [posted, setPosted] = useState<string | null>(null)
   const [composeUrl, setComposeUrl] = useState('https://xjdao.net/compose')
 
   const load = useCallback(async () => {
@@ -28,6 +29,13 @@ export default function TaskDetail() {
   }, [id])
   useEffect(() => { void load() }, [load])
   const t_kind_hint = task?.kind ?? 'task'
+  useEffect(() => {
+    if (!t_kind_hint) return
+    api.get<{ postUrl: string | null }>(`/api/share/post?refType=${t_kind_hint}&refId=${id}`)
+      .then((d) => { if (d.postUrl) setPosted(d.postUrl) })
+      .catch(() => {})
+  }, [t_kind_hint, id])
+
   useEffect(() => {
     if (!justShared) return
     // 文档要求：剪贴板失败时用户还能手动复制，所以文案必须可见
@@ -57,18 +65,29 @@ export default function TaskDetail() {
     } catch (e: any) { setError(e.message); setBusy(false) }
   }
 
-  /** 分享到乡建广场：复制文案 + 打开 /compose（接口没有预填能力，需粘贴发布） */
+  /** 分享到乡建广场：优先走真实发帖（POST /v1/posts），没有发帖权限时回退到复制 + 打开 compose */
   async function share() {
     setShareMsg('')
+    const kind = t.kind === 'goods' ? 'goods' : 'task'
     const win = window.open('', '_blank')
     try {
-      const d = await api.get<{ text: string; composeUrl: string }>(`/api/share/${t.kind === 'goods' ? 'goods' : 'task'}/${t.id}/text`)
+      const r = await api.post<any>('/api/share/publish', { refType: kind, refId: t.id })
+      if (r?.posted && r.postUrl) {
+        win?.close()
+        setPosted(r.postUrl)
+        setShareMsg('已发布到乡建广场。')
+        return
+      }
+      // 需要授权（或本地开发账号）→ 回退
+      const d = await api.get<{ text: string; composeUrl: string }>(`/api/share/${kind}/${t.id}/text`)
       setShareText(d.text); setComposeUrl(d.composeUrl)
-      try { await navigator.clipboard.writeText(d.text) } catch { /* 失败也能手动复制 */ }
+      try { await navigator.clipboard.writeText(d.text) } catch { /* ignore */ }
       if (win) win.location.href = d.composeUrl
-      setShareMsg('文案已复制，广场已打开：粘贴 → 发布。')
-      await api.post('/api/share/events', { refType: t.kind, refId: t.id, action: 'copy' }).catch(() => {})
-    } catch (e: any) { win?.close(); setShareMsg(e.message) }
+      setShareMsg(r?.message ? `${r.message}。文案已复制，粘贴发布。` : '文案已复制，广场已打开：粘贴 → 发布。')
+    } catch (e: any) {
+      win?.close()
+      setShareMsg(e.message)
+    }
   }
 
   async function checkout(path: string) {
@@ -195,7 +214,11 @@ export default function TaskDetail() {
               </div>
             )}
 
-            <button className="btn btn-ghost" onClick={share}>分享到乡建广场</button>
+            {posted ? (
+              <a className="btn btn-ghost" href={posted} target="_blank" rel="noreferrer">查看广场帖子 ↗</a>
+            ) : (
+              <button className="btn btn-ghost" onClick={share}>发布到乡建广场</button>
+            )}
             {shareMsg && <p className="hint">{shareMsg}</p>}
 
             {t.isPublisher && t.status === 'open' && (

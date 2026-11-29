@@ -6,6 +6,7 @@ import { db } from './db.ts'
 import { mockSettle, RiceError } from './rice.ts'
 import { authRoutes } from './routes/auth.ts'
 import { shareRoutes } from './routes/share.ts'
+import { publishRoutes } from './routes/publish.ts'
 import { uploadRoutes } from './routes/uploads.ts'
 import { aiRoutes } from './ai.ts'
 import { agentRoutes } from './routes/agent.ts'
@@ -83,6 +84,7 @@ app.get('/healthz', async () => ({
 
 await app.register(authRoutes)
 await app.register(shareRoutes)
+await app.register(publishRoutes)
 await app.register(taskRoutes)
 await app.register(agentRoutes)
 await app.register(chatRoutes)

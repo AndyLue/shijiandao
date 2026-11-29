@@ -181,6 +181,10 @@ check('分享文本 ≤300 且含落地页', text.length > 0 && text.length <= 3
 const landing = await A.call('GET', `/share/record/${manual.json?.data?.id}`)
 check('分享落地页可打开', landing.status === 200 && landing.text.includes('时鉴'))
 
+/* ---------- 广场直发 ---------- */
+const pub = await A.call('POST', '/api/share/publish', { refType: 'task', refId: tid })
+check('无发帖令牌时要求授权（needAuth）', pub.status === 200 && pub.json?.data?.needAuth === true, JSON.stringify(pub.json?.data ?? {}))
+
 /* ---------- 智能体接口 ---------- */
 const badKey = await fetch(BASE + '/api/agent/me?handle=x', { headers: { 'x-agent-key': 'wrong' } })
 check('agent key 错误被拒（401）', badKey.status === 401)

@@ -70,7 +70,7 @@ export async function authRoutes(app: FastifyInstance) {
       client_id: config.xjdao.clientId,
       redirect_uri: config.xjdao.redirectUri,
       response_type: 'code',
-      scope: 'openid profile',
+      scope: config.xjdao.scope,
       state,
       code_challenge: challenge,
       code_challenge_method: 'S256',
@@ -94,7 +94,7 @@ export async function authRoutes(app: FastifyInstance) {
     if (!q.code) return fail('缺少授权码')
 
     try {
-      const tokenRes = await fetch(new URL('/oauth/token', config.xjdao.issuer), {
+      const tokenRes = await fetch(new URL('/api/oauth/token', config.xjdao.issuer), {
         method: 'POST',
         body: new URLSearchParams({
           grant_type: 'authorization_code',
@@ -111,7 +111,7 @@ export async function authRoutes(app: FastifyInstance) {
       const token = (await tokenRes.json()) as any
       if (token.token_type !== 'Bearer' || !token.access_token) return fail('xjdao 返回的 token 无效')
 
-      const infoRes = await fetch(new URL('/oauth/userinfo', config.xjdao.issuer), {
+      const infoRes = await fetch(new URL('/api/oauth/userinfo', config.xjdao.issuer), {
         headers: { authorization: `Bearer ${token.access_token}` },
         redirect: 'error', signal: AbortSignal.timeout(8000),
       })
@@ -132,6 +132,15 @@ export async function authRoutes(app: FastifyInstance) {
         nickname: info.nickname ?? info.name ?? info.handle ?? null,
         trustScore, trustLevel, badge: info.badge ?? info.verified_type ?? null,
       })
+      // 存下访问令牌，供「直接发帖」使用（scope 必须含 posts:write）
+      const scope = String(token.scope ?? '')
+      const expiresIn = Number(token.expires_in ?? 900)
+      db.prepare(
+        `INSERT INTO oauth_tokens (user_id, access_token, scope, expires_at, updated_at) VALUES (?,?,?,?,?)
+         ON CONFLICT(user_id) DO UPDATE SET access_token=excluded.access_token, scope=excluded.scope,
+           expires_at=excluded.expires_at, updated_at=excluded.updated_at`,
+      ).run(uid, token.access_token, scope, iso(Date.now() + expiresIn * 1000), nowIso())
+
       const session = createSession(uid)
       setSessionCookie(reply, session.token)
       const row = db.prepare('SELECT onboarded_at FROM users WHERE id = ?').get(uid) as any

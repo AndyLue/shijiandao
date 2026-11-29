@@ -15,6 +15,13 @@ export interface RicePayment {
   checkout_url?: string
 }
 
+const HUMAN: Record<string, string> = {
+  invalid_app_credential: '收款应用凭证无效（检查 RICE_PAYMENT_KEY 是否完整、应用是否启用）',
+  invalid_order: '订单参数不合法（金额或外部订单号）',
+  order_not_found: '查不到这个支付单',
+}
+export const humanRiceError = (code?: string) => (code && HUMAN[code]) || null
+
 export class RiceError extends Error {
   status: number
   code: string

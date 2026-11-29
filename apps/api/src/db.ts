@@ -180,6 +180,26 @@ CREATE TABLE IF NOT EXISTS orders (
 CREATE INDEX IF NOT EXISTS ix_orders_buyer ON orders(buyer_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS ix_orders_seller ON orders(seller_id, created_at DESC);
 
+CREATE TABLE IF NOT EXISTS oauth_tokens (
+  user_id TEXT PRIMARY KEY REFERENCES users(id),
+  access_token TEXT NOT NULL,
+  scope TEXT NOT NULL DEFAULT '',
+  expires_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS posts (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  ref_type TEXT NOT NULL,
+  ref_id TEXT NOT NULL,
+  uri TEXT,
+  cid TEXT,
+  post_url TEXT,
+  idem_key TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS payments (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
