@@ -356,3 +356,9 @@ textarea { resize: vertical; line-height: 1.65; }
 .panel > .stack > .btn-ghost { width: 100%; }
 .panel > .btn { margin-top: 10px; }
 .panel > .hint { margin-top: 8px; }
+
+.grid-3 { display: grid; grid-template-columns: 1fr; gap: 18px; }
+@media (min-width: 800px) { .grid-3 { grid-template-columns: repeat(3, 1fr); } }
+.mini-col h3 { font-size: 13px; letter-spacing: .04em; color: var(--muted); margin: 0 0 8px; font-weight: 500; }
+.mini-row { display: flex; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px dashed var(--line-soft); font-size: 13px; color: var(--ink); }
+.mini-row span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

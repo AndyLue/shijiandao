@@ -109,20 +109,42 @@ check('付款后任务完成', done.json?.data?.status === 'completed')
 const pay = (await A.call('GET', '/api/payments')).json?.data?.find((x) => x.kind === 'task')
 check('付款单收款方是接单人', pay?.status === 'paid' && !!pay?.payeeUserId)
 
-/* ---------- 商品：直接买 ---------- */
+/* ---------- 商品：可重复售卖 + 库存 ---------- */
 const goods = await A.call('POST', '/api/tasks', {
   kind: 'goods', category: '住宿', title: `老屋住一晚 ${stamp}`, description: '含早粥，需提前三天预约。',
-  area: '松阳', rewardGrains: '80',
+  area: '松阳', rewardGrains: '80', stock: 2,
 })
-check('发布商品', goods.status === 201 && goods.json?.data?.kind === 'goods')
-check('商品发布也带分享文案', !!goods.json?.data?.share && goods.json.data.share.url.includes('/share/goods/'))
+check('发布商品（带库存）', goods.status === 201 && goods.json?.data?.kind === 'goods' && goods.json?.data?.stock === 2)
+check('商品发布带分享文案', !!goods.json?.data?.share && goods.json.data.share.url.includes('/share/goods/'))
 const gid = goods.json?.data?.id
 
 const buy = await B.call('POST', `/api/tasks/${gid}/buy`)
-check('点击购买生成付款单', buy.status === 200 && !!buy.json?.data?.checkoutUrl)
+check('下单生成付款单', buy.status === 200 && !!buy.json?.data?.checkoutUrl && !!buy.json?.data?.orderId)
+const orderId = buy.json?.data?.orderId
 await payMock(B, buy.json?.data?.checkoutUrl)
-const goodsDone = await A.call('GET', `/api/tasks/${gid}`)
-check('商品付款后成交', goodsDone.json?.data?.status === 'completed')
+
+const g1 = await A.call('GET', `/api/tasks/${gid}`)
+check('付款后商品仍在售（可重复卖）', g1.json?.data?.status === 'open' && g1.json?.data?.soldCount === 1, `status=${g1.json?.data?.status} sold=${g1.json?.data?.soldCount}`)
+
+const buy2 = await C.call('POST', `/api/tasks/${gid}/buy`)
+check('第二个人能再买一份', buy2.status === 200)
+await payMock(C, buy2.json?.data?.checkoutUrl)
+const g2 = await A.call('GET', `/api/tasks/${gid}`)
+check('库存卖完后售罄', g2.json?.data?.status === 'sold_out' && g2.json?.data?.remaining === 0, `status=${g2.json?.data?.status} remain=${g2.json?.data?.remaining}`)
+
+const buy3 = await B.call('POST', `/api/tasks/${gid}/buy`)
+check('售罄后不能再买（409）', buy3.status === 409)
+
+const myOrders = await B.call('GET', '/api/orders?role=buyer')
+check('买家能看到自己的订单', (myOrders.json?.data ?? []).some((o) => o.id === orderId && o.status === 'paid'))
+const sellOrders = await A.call('GET', '/api/orders?role=seller')
+check('卖家能看到卖出的订单', (sellOrders.json?.data ?? []).length >= 2)
+
+const srch = await A.call('POST', '/api/tasks', {
+  kind: 'task', title: `搜索目标 ${stamp}`, description: '用于验证关键词搜索的任务描述。', rewardGrains: '5',
+})
+const search = await A.call('GET', `/api/tasks?scope=open&kind=task&q=${encodeURIComponent('搜索目标')}`)
+check('市场可按关键词搜索', (search.json?.data ?? []).some((t) => t.id === srch.json?.data?.id))
 
 /* ---------- 实践链：成交自动写链 ---------- */
 const aChain = await A.call('GET', '/api/chain')
@@ -131,6 +153,8 @@ const aGoods = (aChain.json?.data?.items ?? []).find((r) => r.refId === gid && r
 const bGoods = (bChain.json?.data?.items ?? []).find((r) => r.refId === gid && r.role === 'paid')
 check('卖家的链上多一条（收下 80 稻米）', !!aGoods && aGoods.amount === '80' && !!aGoods.counterparty)
 check('买家的链上多一条（付出 80 稻米）', !!bGoods && bGoods.amount === '80')
+const aGoodsAll = (aChain.json?.data?.items ?? []).filter((r) => r.refId === gid && r.role === 'earned')
+check('同一商品两笔成交各写一条', aGoodsAll.length === 2, String(aGoodsAll.length))
 
 const bTask = (bChain.json?.data?.items ?? []).find((r) => r.refId === tid && r.role === 'earned')
 check('接单人的链上多一条（收下 30 稻米）', !!bTask && bTask.amount === '30')

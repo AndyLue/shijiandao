@@ -17,7 +17,7 @@ pnpm install
 cp .env.example .env      # DEV_LOGIN=1 + RICE_MOCK=1 + AGENT_KEY=...
 pnpm dev                  # API :8788 / Web :5174
 node scripts/demo.mjs     # 2 商品 + 2 任务 + 2 笔真实成交 + 3 条记录
-node scripts/smoke.mjs    # 25 项断言
+node scripts/smoke.mjs    # 34 项断言
 ```
 
 登录：右上「登录」→ **alice（发布者/提供者）/ bob（抢单/买家）/ carol**。
@@ -30,9 +30,10 @@ node scripts/smoke.mjs    # 25 项断言
 → 发布者见证通过 → 生成付款单（收款方=接单人）→ 发布者付稻米 → 完成
 ```
 
-### 商品：直接买
+### 商品：直接买，可卖很多次
 ```
-提供者发布（住宿/餐饮/手艺/物品 + 稻米价）→ 买家「用稻米买」→ 钱进提供者钱包 → 成交
+提供者发布（分类 + 稻米价 + 库存[可选]）→ 买家「用稻米买」→ 生成订单 → 钱进提供者钱包
+→ 成交 → 商品继续在售，直到库存卖完
 ```
 
 ### 发布即同步广场
@@ -91,9 +92,10 @@ POST /v1/payment-intents（收款方凭证）→ 202 checkoutUrl
 
 ```
 users          账户 + 收款应用绑定
-tasks          kind: task | goods（category: 住宿/餐饮/手艺/物品）
+tasks          kind: task | goods（category, stock, sold_count）
 submissions    成果（图片 + sha256）
 payments       支付单（payee_user_id, rice_*, status, result_id）
+orders         订单（goods_id, seller_id, buyer_id, amount, payment_id, status）
 records        实践链（ref_type/ref_id/title/amount/counterparty/role/source/hash）
 uploads        图片（url + sha256）
 task_events    任务事件
@@ -120,11 +122,12 @@ AGENT_KEY=<AI 写链密钥>
 
 ## 9. 验收
 
-`node scripts/smoke.mjs` → 25/25：
+`node scripts/smoke.mjs` → 34/34：
 
 ```
 登录 → 上传 → 手动记录 → 补照片 → 发布任务 → 禁自抢 → 抢单 → 禁重复抢
 → 提交 → 见证出付款单 → 付款 → 完成 → 收款方=接单人
-→ 发布商品 → 购买 → 付款 → 成交 → 双方链上各一条（±稻米）
+→ 发布商品（库存 2）→ 购买 → 仍在售 → 再买 → 售罄 → 409 → 双方订单可见
+→ 搜索命中 → 双方链上各一条（±稻米）
 → AI 补链 → 错误 key 被拒 → 分享 ≤300 → 落地页 → 智能体探活 → 未登录 401
 ```

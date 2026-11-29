@@ -51,6 +51,9 @@ export interface Task {
   startAt: string | null; endAt: string | null; area: string | null; address: string | null
   rewardGrains: string
   kind: 'task' | 'goods'
+  stock: number | null
+  soldCount: number
+  remaining: number | null
   status: 'open' | 'in_progress' | 'submitted' | 'awaiting_payment' | 'completed' | 'cancelled'
   rejectCount: number; createdAt: string; submittedAt: string | null; finishedAt: string | null
   paymentId: string | null
@@ -63,6 +66,11 @@ export interface Task {
   latestSubmission: null | { id: string; note: string; photos: string[]; hash: string; seq: number; createdAt: string }
   checkoutUrl?: string
   share?: { text: string; composeUrl: string; url: string }
+}
+
+export interface Order {
+  id: string; goodsId: string; title: string; category: string | null; area: string | null
+  amount: string; status: 'pending' | 'paid' | 'failed'; createdAt: string; paidAt: string | null
 }
 
 export interface PayeeInfo {

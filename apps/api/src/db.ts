@@ -61,6 +61,8 @@ CREATE TABLE IF NOT EXISTS tasks (
   reward_grains TEXT NOT NULL,
   kind TEXT NOT NULL DEFAULT 'task',
   category TEXT,
+  stock INTEGER,
+  sold_count INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'open',
   payment_id TEXT,
   reject_count INTEGER NOT NULL DEFAULT 0,
@@ -163,6 +165,20 @@ CREATE TABLE IF NOT EXISTS payment_attempts (
   created_at TEXT NOT NULL,
   credited_at TEXT
 );
+
+CREATE TABLE IF NOT EXISTS orders (
+  id TEXT PRIMARY KEY,
+  goods_id TEXT NOT NULL REFERENCES tasks(id),
+  seller_id TEXT NOT NULL REFERENCES users(id),
+  buyer_id TEXT NOT NULL REFERENCES users(id),
+  amount TEXT NOT NULL,
+  payment_id TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  created_at TEXT NOT NULL,
+  paid_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_orders_buyer ON orders(buyer_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS ix_orders_seller ON orders(seller_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS payments (
   id TEXT PRIMARY KEY,

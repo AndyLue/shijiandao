@@ -16,14 +16,17 @@ export default function Tasks() {
   const nav = useNavigate()
   const [tasks, setTasks] = useState<Task[]>([])
   const [kind, setKind] = useState<'task' | 'goods'>(params.get('kind') === 'goods' ? 'goods' : 'task')
+  const [q, setQ] = useState('')
   const [open, setOpen] = useState(params.get('new') === '1')
-  const [form, setForm] = useState({ title: '', description: '', skills: '', area: '', rewardGrains: '20', category: '住宿' })
+  const [form, setForm] = useState({ title: '', description: '', skills: '', area: '', rewardGrains: '20', category: '住宿', stock: '' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
   const load = useCallback(() => {
-    api.get<Task[]>(`/api/tasks?scope=open&kind=${kind}`).then(setTasks).catch(() => {})
-  }, [kind])
+    const qs = new URLSearchParams({ scope: 'open', kind })
+    if (q.trim()) qs.set('q', q.trim())
+    api.get<Task[]>(`/api/tasks?${qs}`).then(setTasks).catch(() => {})
+  }, [kind, q])
   useEffect(() => { load() }, [load])
 
   async function publish() {
@@ -56,6 +59,11 @@ export default function Tasks() {
         <button className={kind === 'task' ? 'on' : ''} onClick={() => setKind('task')}>任务 · 谁都能抢</button>
         <button className={kind === 'goods' ? 'on' : ''} onClick={() => setKind('goods')}>商品 · 直接买</button>
       </div>
+      <div className="row gap" style={{ marginBottom: 8 }}>
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={kind === 'task' ? '搜任务：拍照、文案…' : '搜商品：住宿、土鸡…'} style={{ flex: 1 }} />
+        <button className="btn btn-sm btn-ghost" onClick={() => load()}>搜索</button>
+      </div>
+
       <p className="muted small">
         {kind === 'task'
           ? '发布免费。任务被抢走后，对方交付，你见证通过，再用稻米付给他——钱直接进他的收款钱包，平台不经手。'
@@ -88,6 +96,10 @@ export default function Tasks() {
               <label className="field"><span>地点</span><input value={form.area} onChange={(e) => setForm({ ...form, area: e.target.value })} placeholder="浙江松阳" /></label>
               <label className="field"><span>{kind === 'task' ? '稻米赏金' : '售价（稻米）'}</span>
                 <input type="number" min={1} value={form.rewardGrains} onChange={(e) => setForm({ ...form, rewardGrains: e.target.value })} /></label>
+              {kind === 'goods' && (
+                <label className="field"><span>库存（留空 = 不限量）</span>
+                  <input type="number" min={0} value={form.stock} onChange={(e) => setForm({ ...form, stock: e.target.value })} placeholder="例如 10，住宿可不填" /></label>
+              )}
               {error && <p className="error">{error}</p>}
               <button className="btn" onClick={publish} disabled={busy}>{busy ? '发布中…' : '发布'}</button>
             </div>

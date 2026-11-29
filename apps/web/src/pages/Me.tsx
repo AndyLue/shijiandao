@@ -1,10 +1,17 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { api, type PayeeInfo, type User } from '../lib/api.ts'
+import { api, type Order, type PayeeInfo, type Task, type User } from '../lib/api.ts'
 import { useAuth } from '../lib/auth.tsx'
 import type { RecordItem } from './Home.tsx'
 
 const SKILLS = ['摄影', '文案', '木工', '做饭', '向导', '农活', '设计', '翻译', '带孩子', '开车', '竹编']
+
+const KIND: Record<string, string> = { task: '任务赏金', goods: '商品购买', record: '实践存证' }
+
+const STATUS: Record<string, string> = {
+  open: '待匹配', in_progress: '进行中', submitted: '已提交',
+  awaiting_payment: '待付款', completed: '已完成', cancelled: '已取消', sold_out: '售罄',
+}
 
 type Payment = { id: string; kind: string; amount: string; status: string; resultId: string | null; createdAt: string; paidAt: string | null }
 
@@ -12,6 +19,9 @@ export default function Me() {
   const { user, loading, refresh } = useAuth()
   const [records, setRecords] = useState<RecordItem[]>([])
   const [payments, setPayments] = useState<Payment[]>([])
+  const [published, setPublished] = useState<Task[]>([])
+  const [claimed, setClaimed] = useState<Task[]>([])
+  const [orders, setOrders] = useState<Order[]>([])
   const [editing, setEditing] = useState(false)
   const [form, setForm] = useState({ nickname: '', bio: '', area: '', skills: [] as string[] })
   const [busy, setBusy] = useState(false)
@@ -25,6 +35,9 @@ export default function Me() {
     api.get<RecordItem[]>('/api/records?scope=mine').then(setRecords).catch(() => {})
     api.get<Payment[]>('/api/payments').then(setPayments).catch(() => {})
     api.get<PayeeInfo>('/api/me/payee').then(setPayee).catch(() => {})
+    api.get<Task[]>('/api/tasks?scope=published').then(setPublished).catch(() => {})
+    api.get<Task[]>('/api/tasks?scope=claimed').then(setClaimed).catch(() => {})
+    api.get<Order[]>('/api/orders?role=buyer').then(setOrders).catch(() => {})
   }, [user])
 
   if (!loading && !user) {
@@ -96,6 +109,42 @@ export default function Me() {
       </section>
 
       <section className="section">
+        <header className="section-head"><div><span className="eyebrow">我做过的</span><h2>发布 / 抢单 / 订单</h2></div></header>
+        <div className="grid-3">
+          <div className="mini-col">
+            <h3>我发布的（{published.length}）</h3>
+            {published.length === 0 && <p className="muted small">还没有发布。</p>}
+            {published.slice(0, 5).map((t) => (
+              <Link key={t.id} to={`/tasks/${t.id}`} className="mini-row">
+                <span>{t.title}</span>
+                <span className="muted small">{t.kind === 'goods' ? (t.stock == null ? '不限量' : `余 ${t.remaining}`) : STATUS[t.status]}</span>
+              </Link>
+            ))}
+          </div>
+          <div className="mini-col">
+            <h3>我抢的（{claimed.length}）</h3>
+            {claimed.length === 0 && <p className="muted small">还没抢过任务。</p>}
+            {claimed.slice(0, 5).map((t) => (
+              <Link key={t.id} to={`/tasks/${t.id}`} className="mini-row">
+                <span>{t.title}</span>
+                <span className="muted small">{STATUS[t.status]}</span>
+              </Link>
+            ))}
+          </div>
+          <div className="mini-col">
+            <h3>我买的（{orders.length}）</h3>
+            {orders.length === 0 && <p className="muted small">还没买过东西。</p>}
+            {orders.slice(0, 5).map((o) => (
+              <div key={o.id} className="mini-row">
+                <span>{o.title}</span>
+                <span className="muted small">{o.status === 'paid' ? '已支付' : '待支付'} · {o.amount}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section className="section">
         <header className="section-head">
           <div><span className="eyebrow">我的实践链</span><h2>最近记下的</h2></div>
           <Link className="btn btn-ghost btn-sm" to="/chain?write=1">记一笔</Link>
@@ -149,7 +198,7 @@ export default function Me() {
             <li key={p.id}>
               <div className="row between">
                 <div>
-                  <div>{p.kind === 'record' ? '实践存证' : p.kind}</div>
+                  <div>{KIND[p.kind] ?? p.kind}</div>
                   <div className="muted small">{new Date(p.createdAt).toLocaleString('zh-CN')} · {p.status === 'paid' ? '已支付' : p.status === 'pending' ? '待支付' : p.status}</div>
                 </div>
                 <span className="mono">{p.amount} 稻米</span>
@@ -163,9 +212,9 @@ export default function Me() {
         <div className="panel">
           <span className="eyebrow">规则</span>
           <ul className="rules">
-            <li>每写一条实践记录付 {10} 稻米，收款由乡建 DAO 的 Rice 收银台完成，本平台不存稻米余额。</li>
-            <li>记录写入后不可编辑；照片与正文、服务端时间戳一起做 sha256 存证。</li>
-            <li>稻米不可提现、不可转账；平台没有站内转账能力。</li>
+            <li>稻米直接从付款人的 Rice 账户付给收款人的收款钱包，平台不经手、不托管、不存余额。</li>
+            <li>要收钱（接任务、卖住宿餐饮）先绑定自己的收款应用；没绑定就没法收款。</li>
+            <li>每笔成交自动写进双方实践链；照片和说明可以补，时间戳与哈希不可改。</li>
           </ul>
         </div>
       </section>

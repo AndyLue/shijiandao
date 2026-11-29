@@ -112,7 +112,8 @@ export default function TaskDetail() {
           <dl className="meta-grid">
             <div><dt>{isGoods ? '售价' : '赏金'}</dt><dd><Money value={t.rewardGrains} /></dd></div>
             <div><dt>{isGoods ? '提供者' : '发布者'}</dt><dd>{t.publisher.nickname}</dd></div>
-            <div><dt>{isGoods ? '买家' : '接单人'}</dt><dd>{t.worker ? t.worker.nickname : (isGoods ? '还没人买' : '还没人抢')}</dd></div>
+            {isGoods && <div><dt>库存</dt><dd>{t.stock == null ? '不限量' : `${t.remaining ?? 0} / ${t.stock}`}</dd></div>}
+            <div><dt>{isGoods ? '已售' : '接单人'}</dt><dd>{t.worker ? t.worker.nickname : (isGoods ? '还没人买' : '还没人抢')}</dd></div>
             <div><dt>收款能力</dt><dd>{t.worker?.payeeReady || t.publisher.payeeReady ? '已绑定收款应用' : '未绑定'}</dd></div>
           </dl>
 
@@ -148,6 +149,7 @@ export default function TaskDetail() {
               </div>
             )}
 
+            {isGoods && t.remaining === 0 && <p className="muted small">已售罄。</p>}
             {t.canBuy && (
               <div className="stack">
                 <button className="btn" disabled={busy} onClick={() => checkout(`/api/tasks/${t.id}/buy`)}>
