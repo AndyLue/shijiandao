@@ -25,6 +25,17 @@ export async function authRoutes(app: FastifyInstance) {
       devLogin: config.devLogin,
       riceMock: config.rice.mock,
       xjdaoReady,
+      auth: {
+        provider: config.xjdao.provider,
+        ready: xjdaoReady,
+        frontendUrl: config.xjdao.frontendUrl,
+        scope: config.xjdao.scope,
+        redirectUri: config.xjdao.redirectUri,
+        missing: [
+          !config.xjdao.clientId && 'XJDAO_CLIENT_ID',
+          !config.xjdao.clientSecret && 'XJDAO_CLIENT_SECRET',
+        ].filter(Boolean),
+      },
       composeUrl: config.composeUrl,
       trustAvailable: !!config.xjdao.trustField,
       rules: config.rules,
@@ -65,7 +76,7 @@ export async function authRoutes(app: FastifyInstance) {
     const challenge = createHash('sha256').update(verifier).digest('base64url')
     db.prepare('INSERT INTO login_attempts (state, verifier, redirect_to, expires_at) VALUES (?,?,?,?)')
       .run(state, verifier, redirectTo, iso(Date.now() + 10 * 60 * 1000))
-    const url = new URL('/oauth/authorize', config.xjdao.frontendUrl)
+    const url = new URL(config.xjdao.authorizePath, config.xjdao.frontendUrl)
     url.search = new URLSearchParams({
       client_id: config.xjdao.clientId,
       redirect_uri: config.xjdao.redirectUri,
@@ -94,7 +105,7 @@ export async function authRoutes(app: FastifyInstance) {
     if (!q.code) return fail('缺少授权码')
 
     try {
-      const tokenRes = await fetch(new URL('/api/oauth/token', config.xjdao.issuer), {
+      const tokenRes = await fetch(new URL(config.xjdao.tokenPath, config.xjdao.issuer), {
         method: 'POST',
         body: new URLSearchParams({
           grant_type: 'authorization_code',
@@ -111,7 +122,7 @@ export async function authRoutes(app: FastifyInstance) {
       const token = (await tokenRes.json()) as any
       if (token.token_type !== 'Bearer' || !token.access_token) return fail('xjdao 返回的 token 无效')
 
-      const infoRes = await fetch(new URL('/api/oauth/userinfo', config.xjdao.issuer), {
+      const infoRes = await fetch(new URL(config.xjdao.userinfoPath, config.xjdao.issuer), {
         headers: { authorization: `Bearer ${token.access_token}` },
         redirect: 'error', signal: AbortSignal.timeout(8000),
       })

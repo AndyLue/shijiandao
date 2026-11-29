@@ -376,3 +376,8 @@ textarea { resize: vertical; line-height: 1.65; }
 .chat-input textarea { flex: 1; resize: none; padding: 10px 12px; border: 1px solid var(--line); background: #fffdf8; font: inherit; font-size: 14px; }
 .icon-btn { width: 38px; height: 38px; border: 1px solid var(--line); background: #fffdf8; font-size: 18px; cursor: pointer; color: var(--muted); }
 .chat-page .chips { margin: 4px 0 14px; }
+
+.notice { margin: 14px 0 6px; padding: 14px 16px; border: 1px solid var(--line); background: #fffdf7; }
+.notice-title { font-weight: 600; margin: 0 0 6px; color: var(--seal); font-size: 14px; }
+.apply-box { margin: 8px 0; padding: 10px 12px; background: #f7f3e8; border: 1px dashed var(--line);
+  font-size: 12px; line-height: 1.7; white-space: pre-wrap; user-select: all; overflow-x: auto; }

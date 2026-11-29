@@ -12,19 +12,29 @@ export const config = {
   cookieName: 'sj_sid',
   dataDir: new URL('../data/', import.meta.url).pathname,
 
-  xjdao: {
-    /** 浏览器授权页所在 origin（rice-front） */
-    frontendUrl: str(env.XJDAO_FRONTEND_ORIGIN, str(env.XJDAO_FRONTEND_URL, 'https://xjdao.net')),
-    /** 换码与 UserInfo 的 origin（Rice），同时用作本地身份命名空间 */
-    issuer: str(env.XJDAO_API_ORIGIN, str(env.XJDAO_ISSUER, 'https://xjdao.net')),
-    /** 登录默认申请：身份 + 资料 + 发帖权限 */
-    scope: str(env.XJDAO_SCOPE, 'identity profile posts:write'),
-    clientId: str(env.XJDAO_CLIENT_ID),
-    clientSecret: str(env.XJDAO_CLIENT_SECRET),
-    redirectUri: str(env.XJDAO_REDIRECT_URI, 'http://localhost:5173/auth/xjdao/callback'),
-    /** 信任分返回字段；留空 = 平台未开放，展示为"未开放" */
-    trustField: str(env.XJDAO_TRUST_FIELD),
-  },
+  xjdao: (() => {
+    const provider = str(env.AUTH_PROVIDER, 'xjdao') === 'semi' ? 'semi' : 'xjdao'
+    const isSemi = provider === 'semi'
+    return {
+      provider,
+      /** 浏览器授权页 origin */
+      frontendUrl: str(
+        env.XJDAO_FRONTEND_ORIGIN,
+        str(env.XJDAO_FRONTEND_URL, isSemi ? 'https://www.semi.im' : 'https://xjdao.net'),
+      ),
+      /** 换码 / UserInfo 的 origin，同时作为本地身份的命名空间 */
+      issuer: str(env.XJDAO_API_ORIGIN, str(env.XJDAO_ISSUER, isSemi ? 'https://api.semi.im' : 'https://xjdao.net')),
+      authorizePath: '/oauth/authorize',
+      tokenPath: isSemi ? '/oauth/token' : '/api/oauth/token',
+      userinfoPath: isSemi ? '/oauth/userinfo' : '/api/oauth/userinfo',
+      /** xjdao 用 identity，Semi 用 openid */
+      scope: str(env.XJDAO_SCOPE, isSemi ? 'openid profile' : 'identity profile posts:write'),
+      clientId: str(env.XJDAO_CLIENT_ID),
+      clientSecret: str(env.XJDAO_CLIENT_SECRET),
+      redirectUri: str(env.XJDAO_REDIRECT_URI, 'http://localhost:5174/auth/xjdao/callback'),
+      trustField: str(env.XJDAO_TRUST_FIELD),
+    }
+  })(),
 
   rice: {
     /** 是否走本地假收银台：显式开启，或没配 key 时的安全回退 */
