@@ -102,6 +102,17 @@ uploads        图片（url + sha256）
 task_events    任务事件
 ```
 
+## 7.5 上线前必填（时签 DAO）
+
+已配：应用 ID `3n3gqjswiz6vt`、积分 ID `3mzxyyt7uxaph`、收款钱包 ID `3n3gqjswh5yvt`、返回地址 `https://117.72.30.72:8899`
+
+还缺两项，见 `.env.production.example`：
+
+| 变量 | 从哪拿 |
+| --- | --- |
+| `RICE_PAYMENT_KEY` | xjdao 应用卡片 →「查看密钥」→ 复制 |
+| `XJDAO_CLIENT_ID` / `XJDAO_CLIENT_SECRET` | `www.semi.im/oauth/apps` 新建 OAuth 应用（收款应用 ID 不能当登录 client_id，实测 `Unknown client_id`） |
+
 ## 8. 部署
 
 ```bash

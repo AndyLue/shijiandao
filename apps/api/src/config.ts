@@ -29,6 +29,7 @@ export const config = {
     missingKey: env.RICE_MOCK !== '1' && !str(env.RICE_PAYMENT_KEY),
     apiBaseUrl: str(env.RICE_API_BASE_URL, 'https://xjdao.net'),
     checkoutOrigin: str(env.RICE_CHECKOUT_ORIGIN, 'https://xjdao.net'),
+    appId: str(env.RICE_APP_ID),
     paymentKey: str(env.RICE_PAYMENT_KEY),
     pointId: str(env.RICE_POINT_ID),
     payeeAccountId: str(env.RICE_PAYEE_ACCOUNT_ID),

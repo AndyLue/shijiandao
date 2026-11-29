@@ -68,9 +68,9 @@ try {
     const r = await fetch('https://api.semi.im/.well-known/openid-configuration', { signal: AbortSignal.timeout(6000) })
     disco = r.ok ? 'OIDC discovery 200' : `discovery ${r.status}`
   } catch { disco = '外网不可达' }
-  add('Semi 登录（OAuth）',
+  add('xjdao 账号登录',
     hasId && hasSecret ? '✅ 凭证已配（待联调）' : '⚠️ 缺凭证',
-    `client_id ${hasId ? '有' : '空'} / secret ${hasSecret ? '有' : '空'} · ${disco}`)
+    `client_id ${hasId ? '有' : '空'} / secret ${hasSecret ? '有' : '空'} · ${disco}（收款应用 ID 不能当登录 client_id，实测 Unknown client_id）`)
 }
 
 /* 4 稻米支付 */
@@ -89,7 +89,7 @@ try {
   }
   add('稻米支付（Rice）',
     mock ? '⚠️ 本地假收银台' : (hasKey ? '✅ 走真实接口' : '⚠️ 缺 RICE_PAYMENT_KEY'),
-    `RICE_MOCK=${env.RICE_MOCK ?? '0'} · point_id ${env.RICE_POINT_ID ? '有' : '空'} · 收款账号 ${env.RICE_PAYEE_ACCOUNT_ID ? '有' : '空'} · ${poke}`)
+    `RICE_MOCK=${env.RICE_MOCK ?? '0'} · app ${env.RICE_APP_ID ? env.RICE_APP_ID.slice(0, 6) + '…' : '空'} · point ${env.RICE_POINT_ID ? '有' : '空'} · 钱包 ${env.RICE_PAYEE_ACCOUNT_ID ? '有' : '空'} · key ${env.RICE_PAYMENT_KEY ? '有' : '空'} · ${poke}`)
 }
 
 /* 5 广场分享 */

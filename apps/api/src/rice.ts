@@ -96,7 +96,8 @@ function mockCreate(externalOrderId: string, amount: string): RicePayment {
   const exp = iso(Date.now() + config.rice.orderTtlMs)
   db.prepare('INSERT INTO mock_payments (id, external_order_id, amount, status, expires_at, created_at) VALUES (?,?,?,?,?,?)')
     .run(id, externalOrderId, amount, 'pending', exp, nowIso())
-  return { id, external_order_id: externalOrderId, status: 'pending', point_id: 'mock_point', amount, expires_at: exp, checkout_url: `${config.appOrigin}/mock-checkout/${id}` }
+  return { id, external_order_id: externalOrderId, status: 'pending', point_id: config.rice.pointId || 'mock_point',
+    payee_account_id: config.rice.payeeAccountId || 'mock_payee', amount, expires_at: exp, checkout_url: `${config.appOrigin}/mock-checkout/${id}` }
 }
 
 function mockRow(row: any): RicePayment {
@@ -104,7 +105,8 @@ function mockRow(row: any): RicePayment {
   if (expired) db.prepare(`UPDATE mock_payments SET status='expired' WHERE id = ?`).run(row.id)
   return {
     id: row.id, external_order_id: row.external_order_id,
-    status: expired ? 'expired' : row.status, point_id: 'mock_point', amount: row.amount,
+    status: expired ? 'expired' : row.status, point_id: config.rice.pointId || 'mock_point',
+    payee_account_id: config.rice.payeeAccountId || 'mock_payee', amount: row.amount,
     expires_at: row.expires_at, transaction_id: row.transaction_id ?? undefined,
     checkout_url: `${config.appOrigin}/mock-checkout/${row.id}`,
   }

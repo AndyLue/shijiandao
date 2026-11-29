@@ -198,6 +198,16 @@ app.get('/uploads/*', async (req, reply) => {
   return reply.send(createReadStream(file))
 })
 
+// root OAuth 兼容：若 xjdao 注册的返回地址是裸域名，回调会落在 /
+app.get('/', async (req, reply) => {
+  const q = req.query as any
+  if (q?.code && q?.state) {
+    return reply.redirect(`/auth/xjdao/callback?${new URLSearchParams(q as Record<string, string>)}`)
+  }
+  if (!existsSync(distDir)) return reply.code(404).type('text/html').send(PAGE('时鉴', '<h1>前端还没构建</h1>'))
+  return reply.type('text/html').send(createReadStream(join(distDir, 'index.html')))
+})
+
 app.get('/*', async (req, reply) => {
   if (!existsSync(distDir)) {
     return reply.code(404).type('text/html').send(PAGE('时鉴', '<h1>前端还没构建</h1><p class="muted">开发时请访问 vite 地址，或执行 pnpm build。</p>'))
