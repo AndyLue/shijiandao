@@ -4,6 +4,7 @@ import { db, nowIso, uid } from '../db.ts'
 import { isCanonicalAmount } from '../shared.ts'
 import { currentUser, type SessionUser } from '../session.ts'
 import { payeeCredential, startPayment } from './payments.ts'
+import { humanRiceError } from '../rice.ts'
 import { assertCheckoutUrl, createIntent } from '../rice.ts'
 import { buildShareText } from '../shared.ts'
 
@@ -246,7 +247,7 @@ export async function taskRoutes(app: FastifyInstance) {
       return { ok: true, data: { checkoutUrl: pay.checkoutUrl, amount: pay.amount, orderId } }
     } catch (e: any) {
       db.prepare(`UPDATE orders SET status = 'failed' WHERE id = ?`).run(orderId)
-      return fail(reply, 502, e?.code ?? 'RICE_UPSTREAM_ERROR', '支付通道暂时不可用')
+      return fail(reply, 502, e?.code ?? 'RICE_UPSTREAM_ERROR', humanRiceError(e?.code) ?? '支付通道暂时不可用')
     }
   })
 
@@ -282,7 +283,7 @@ export async function taskRoutes(app: FastifyInstance) {
       const intent = await createIntent(pay.external_order_id, pay.amount, payeeCredential(pay.payee_user_id ?? null))
       return { ok: true, data: { checkoutUrl: assertCheckoutUrl(intent.checkout_url ?? ''), amount: pay.amount } }
     } catch (e: any) {
-      return fail(reply, 502, e?.code ?? 'RICE_UPSTREAM_ERROR', '支付通道暂时不可用')
+      return fail(reply, 502, e?.code ?? 'RICE_UPSTREAM_ERROR', humanRiceError(e?.code) ?? '支付通道暂时不可用')
     }
   })
 

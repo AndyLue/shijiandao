@@ -78,13 +78,14 @@ try {
   const mock = env.RICE_MOCK === '1'
   const hasKey = !!env.RICE_PAYMENT_KEY
   let poke = '未探测'
-  if (!mock && hasKey) {
+  if (hasKey) {
     try {
-      const r = await fetch('https://api.semi.im/v1/payment-intents/probe', {
+      const apiBase = env.RICE_API_BASE_URL || 'https://xjdao.net'
+      const r = await fetch(apiBase.replace(/\/$/, '') + '/v1/payment-intents/probe', {
         headers: { authorization: `Bearer ${env.RICE_PAYMENT_KEY}` },
         signal: AbortSignal.timeout(8000),
       })
-      poke = r.status === 401 ? '❌ key 无效' : `✅ key 可用（探测返回 ${r.status}）`
+      poke = r.status === 401 ? '❌ key 被拒（invalid_app_credential）' : `✅ key 可用（探测返回 ${r.status}）`
     } catch (e) { poke = '外网不可达' }
   }
   add('稻米支付（Rice）',
