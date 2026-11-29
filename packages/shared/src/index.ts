@@ -17,7 +17,8 @@ export interface ShareArticle { title: string; summary?: string | null; url: str
 export function buildShareText({ title, summary, url }: ShareArticle): string {
   const link = new URL(url)
   const isLocal = ['localhost', '127.0.0.1'].includes(link.hostname)
-  if (link.protocol !== 'https:' && !isLocal) throw new Error('分享链接必须是 HTTPS')
+  const devHttp = (globalThis as any)?.process?.env?.NODE_ENV !== 'production' && link.protocol === 'http:'
+  if (link.protocol !== 'https:' && !isLocal && !devHttp) throw new Error('分享链接必须是 HTTPS')
   if (link.username || link.password) throw new Error('分享链接不能带账号信息')
   const address = link.href
   if (address.length > SHARE_MAX) throw new Error('分享链接过长，请使用短链')

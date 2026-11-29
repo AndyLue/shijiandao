@@ -120,9 +120,11 @@ app.post('/mock-checkout/:id/pay', async (req, reply) => {
   try { mockSettle(id) } catch (e: any) {
     return reply.code(422).type('text/html').send(PAGE('付款失败', `<h1>付款失败</h1><p class="muted">${esc(e.message)}</p>`))
   }
-  const back = new URL(config.rice.returnUrl)
-  back.searchParams.set('rice_order_id', id)
-  return reply.code(303).header('location', back.href).send()
+  // 本地 mock：回跳用相对地址，跟着当前访问的 host 走（手机/桌面都能用）
+  const loc = config.rice.mock
+    ? `/rice/return?rice_order_id=${encodeURIComponent(id)}`
+    : (() => { const u = new URL(config.rice.returnUrl); u.searchParams.set('rice_order_id', id); return u.href })()
+  return reply.code(303).header('location', loc).send()
 })
 app.post('/mock-checkout/:id/back', async (req, reply) => {
   const back = new URL(config.rice.returnUrl)

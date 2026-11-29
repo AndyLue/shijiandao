@@ -71,6 +71,7 @@ export async function getIntent(ricePaymentId: string, credential?: string): Pro
 }
 
 export function assertCheckoutUrl(raw: string): string {
+  if (config.rice.mock && raw.startsWith('/mock-checkout/')) return raw
   const u = new URL(raw)
   const ok = config.rice.mock
     ? u.origin === config.appOrigin && u.pathname.startsWith('/mock-checkout/')
@@ -104,7 +105,7 @@ function mockCreate(externalOrderId: string, amount: string): RicePayment {
   db.prepare('INSERT INTO mock_payments (id, external_order_id, amount, status, expires_at, created_at) VALUES (?,?,?,?,?,?)')
     .run(id, externalOrderId, amount, 'pending', exp, nowIso())
   return { id, external_order_id: externalOrderId, status: 'pending', point_id: config.rice.pointId || 'mock_point',
-    payee_account_id: config.rice.payeeAccountId || 'mock_payee', amount, expires_at: exp, checkout_url: `${config.appOrigin}/mock-checkout/${id}` }
+    payee_account_id: config.rice.payeeAccountId || 'mock_payee', amount, expires_at: exp, checkout_url: `/mock-checkout/${id}` }
 }
 
 function mockRow(row: any): RicePayment {
@@ -115,7 +116,7 @@ function mockRow(row: any): RicePayment {
     status: expired ? 'expired' : row.status, point_id: config.rice.pointId || 'mock_point',
     payee_account_id: config.rice.payeeAccountId || 'mock_payee', amount: row.amount,
     expires_at: row.expires_at, transaction_id: row.transaction_id ?? undefined,
-    checkout_url: `${config.appOrigin}/mock-checkout/${row.id}`,
+    checkout_url: `/mock-checkout/${row.id}`,
   }
 }
 
