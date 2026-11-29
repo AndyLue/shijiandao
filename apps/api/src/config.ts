@@ -23,7 +23,10 @@ export const config = {
   },
 
   rice: {
+    /** 是否走本地假收银台：显式开启，或没配 key 时的安全回退 */
     mock: env.RICE_MOCK === '1' || !str(env.RICE_PAYMENT_KEY),
+    /** 想走真实接口但缺 key —— 启动时要吼一声 */
+    missingKey: env.RICE_MOCK !== '1' && !str(env.RICE_PAYMENT_KEY),
     apiBaseUrl: str(env.RICE_API_BASE_URL, 'https://xjdao.net'),
     checkoutOrigin: str(env.RICE_CHECKOUT_ORIGIN, 'https://xjdao.net'),
     paymentKey: str(env.RICE_PAYMENT_KEY),

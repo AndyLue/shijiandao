@@ -15,6 +15,9 @@ import { recordRoutes } from './routes/records.ts'
 import { paymentRoutes, startPaymentReconcile } from './routes/payments.ts'
 import { buildShareText } from './shared.ts'
 
+if (config.rice.missingKey) {
+  console.warn('[rice] RICE_MOCK 未开启，但没有 RICE_PAYMENT_KEY —— 已回退到本地假收银台，钱不会动')
+}
 const app = Fastify({
   logger: {
     level: config.nodeEnv === 'production' ? 'info' : 'warn',
