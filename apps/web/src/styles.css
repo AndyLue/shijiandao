@@ -348,3 +348,11 @@ textarea { resize: vertical; line-height: 1.65; }
 @media (min-width: 900px) {
   .detail-grid { grid-template-columns: minmax(0, 1fr) 320px; gap: 40px; align-items: start; }
 }
+
+/* 面板里的操作按钮一律整行 */
+.panel > .btn,
+.panel > .btn-ghost,
+.panel > .stack > .btn,
+.panel > .stack > .btn-ghost { width: 100%; }
+.panel > .btn { margin-top: 10px; }
+.panel > .hint { margin-top: 8px; }
