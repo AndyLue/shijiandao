@@ -21,6 +21,8 @@ export default function Chain() {
   const [aiBusy, setAiBusy] = useState(false)
   const [aiSource, setAiSource] = useState('')
   const [error, setError] = useState('')
+  const [shareFor, setShareFor] = useState<{ id: string; url: string } | null>(null)
+  const paid = params.get('state') === 'paid'
   const fileRef = useRef<HTMLInputElement>(null)
 
   const load = useCallback(async () => {
@@ -61,10 +63,23 @@ export default function Chain() {
   async function submit() {
     setBusy(true); setError('')
     try {
-      await api.post('/api/records', { note, place, photos, tags })
+      const r = await api.post<any>('/api/records', { note, place, photos, tags })
+      if (r?.needsPayment) {
+        // 收款走 Rice 收银台，付完回跳 /rice/return 才落链
+        window.location.assign(r.checkoutUrl)
+        return
+      }
       setNote(''); setPhotos([]); setTags([]); setOpen(false)
       await load()
     } catch (e: any) { setError(e.message) } finally { setBusy(false) }
+  }
+
+  async function share(id: string) {
+    try {
+      const d = await api.get<{ text: string; composeUrl: string }>(`/api/share/record/${id}/text`)
+      await navigator.clipboard.writeText(d.text)
+      setShareFor({ id, url: d.composeUrl })
+    } catch (e: any) { setError(e.message) }
   }
 
   const grouped = useMemo(() => {
@@ -83,6 +98,8 @@ export default function Chain() {
         <div><span className="eyebrow">实践链</span><h1>一条不可编辑的履历</h1></div>
         <button className="btn btn-sm" onClick={() => setOpen((v) => !v)}>{open ? '收起' : '记一笔'}</button>
       </header>
+
+      {paid && <p className="banner-ok">付款已确认，这条实践已经写进链里。</p>}
 
       {stats && (
         <div className="stat-row">
@@ -114,9 +131,9 @@ export default function Chain() {
               {error && <p className="error">{error}</p>}
               <div className="row gap" style={{ marginTop: 12 }}>
                 <button className="btn" onClick={submit} disabled={busy || note.trim().length < 8 || photos.length === 0}>
-                  {busy ? '写入中…' : `写进链里（${photos.length}/9 张）`}
+                  {busy ? '提交中…' : `付款并存证（10 稻米 · ${photos.length}/9 张）`}
                 </button>
-                <span className="hint" style={{ margin: 0 }}>写入后不可编辑，照片哈希与时间戳一起存证。</span>
+                <span className="hint" style={{ margin: 0 }}>付款走 Rice 收银台；付完回跳才写入，写进去不可编辑。</span>
               </div>
             </>
           )}
@@ -147,7 +164,16 @@ export default function Chain() {
                 <p className="record-text">{it.note}</p>
                 <div className="row between wrap record-foot">
                   <span className="hash">存证 {it.hash.slice(0, 16)}…</span>
-                  <span className="muted small">{new Date(it.createdAt).toLocaleDateString('zh-CN')}</span>
+                  <div className="row gap center">
+                    {shareFor?.id === it.id ? (
+                      <>
+                        <span className="muted small">已复制</span>
+                        <a className="mini-link" href={shareFor.url} target="_blank" rel="noreferrer">打开发布页 ↗</a>
+                      </>
+                    ) : (
+                      <button className="mini-btn" onClick={() => share(it.id)}>分享到广场</button>
+                    )}
+                  </div>
                 </div>
               </div>
             </article>

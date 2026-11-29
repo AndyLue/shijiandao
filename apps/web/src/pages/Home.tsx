@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { api, type Right, type WalletData } from '../lib/api.ts'
+import { api } from '../lib/api.ts'
 import { useAuth } from '../lib/auth.tsx'
 import { Money, CTA } from '../components/Bits.tsx'
 
@@ -13,13 +13,9 @@ export interface RecordItem {
 export default function Home() {
   const { user } = useAuth()
   const [records, setRecords] = useState<RecordItem[]>([])
-  const [rights, setRights] = useState<Right[]>([])
-  const [wallet, setWallet] = useState<WalletData | null>(null)
 
   useEffect(() => {
     api.get<RecordItem[]>('/api/records').then(setRecords).catch(() => {})
-    api.get<Right[]>('/api/rights?scope=market').then(setRights).catch(() => {})
-    if (user) api.get<WalletData>('/api/wallet').then(setWallet).catch(() => {})
   }, [user])
 
   return (
@@ -28,19 +24,13 @@ export default function Home() {
         <div className="hero-eyebrow">时鉴 DAO · 实践与互鉴</div>
         <h1>做过的事，<br />留成一条链。</h1>
         <p className="lede">
-          你拍下、写下、盖上时间戳——三段就成链。稻米不靠发放，靠别人愿意为你的实践付一次。
-          不可提现，只能换村里真实的一晚、一餐、一门手艺。
+          你拍下、写下、盖上时间戳——三段就成链。每写一条付 10 稻米，收款走乡建 DAO 的 Rice 收银台，
+          付完才落链。稻米不可提现，它的用途只有一个：把你的实践钉在时间里。
         </p>
         <div className="row gap" style={{ marginTop: 18 }}>
           <CTA to="/chain?write=1">记一笔实践</CTA>
-          <CTA to="/rights" ghost>看看能换什么</CTA>
+          {!user && <CTA to="/login" ghost>先登录</CTA>}
         </div>
-        {user && wallet && (
-          <div className="hero-wallet">
-            <div><span className="muted small">可用</span><Money value={wallet.available} size="lg" /></div>
-            <div><span className="muted small">托管中</span><Money value={wallet.frozen} /></div>
-          </div>
-        )}
       </section>
 
       <section className="section">
@@ -67,26 +57,10 @@ export default function Home() {
         </div>
       </section>
 
-      <section className="section">
-        <header className="section-head">
-          <div><span className="eyebrow">权益</span><h2>稻米能换的东西</h2></div>
-          <Link className="btn btn-ghost btn-sm" to="/rights">全部</Link>
-        </header>
-        <div className="grid-2">
-          {rights.slice(0, 4).map((r) => (
-            <article key={r.id} className="right-card">
-              <div className="row between"><span className="tag">{({ stay: '住宿', meal: '餐食', skill: '技能', goods: '物品', other: '其他' } as Record<string, string>)[r.type] ?? '其他'}</span><Money value={r.priceGrains} /></div>
-              <h3>{r.title}</h3>
-              <p className="muted small">{r.usageNote || '—'}</p>
-            </article>
-          ))}
-        </div>
-      </section>
-
       <section className="section how">
         <div className="how-item"><span className="num">01</span><h3>记一笔</h3><p>照片 + 一段话，服务端打时间戳并对照片做 sha256，写进不可编辑的链。</p></div>
         <div className="how-item"><span className="num">02</span><h3>存证</h3><p>照片与正文一起做 sha256，时间戳由服务端给。写进去就改不了，删不掉。</p></div>
-        <div className="how-item"><span className="num">03</span><h3>换一份真实</h3><p>稻米兑换权益时先托管，提供方核销才到账；7 天没核销自动结算，拒绝就退回。</p></div>
+        <div className="how-item"><span className="num">03</span><h3>付一次稻米</h3><p>收款走 Rice payment-intents：建单 → 收银台 → 回跳查单 → 五项核对，付完才写进链里。</p></div>
       </section>
     </div>
   )

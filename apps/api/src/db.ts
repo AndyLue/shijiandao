@@ -157,6 +157,23 @@ CREATE TABLE IF NOT EXISTS payment_attempts (
   credited_at TEXT
 );
 
+CREATE TABLE IF NOT EXISTS payments (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  amount TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  external_order_id TEXT NOT NULL UNIQUE,
+  rice_payment_id TEXT UNIQUE,
+  rice_transaction_id TEXT UNIQUE,
+  status TEXT NOT NULL DEFAULT 'pending',
+  result_id TEXT,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  paid_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_payments_user ON payments(user_id, created_at DESC);
+
 CREATE TABLE IF NOT EXISTS mock_payments (
   id TEXT PRIMARY KEY,
   external_order_id TEXT NOT NULL UNIQUE,

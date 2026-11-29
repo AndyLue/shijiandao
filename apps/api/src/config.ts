@@ -52,6 +52,9 @@ export const config = {
 
   composeUrl: str(env.XJDAO_COMPOSE_URL, 'https://xjdao.net/compose'),
 
+  /** 发一条实践记录的价格（稻米）。0 = 免费（仅演示用） */
+  recordPrice: str(env.RECORD_PRICE, '10'),
+
   rules: {
     witnessWindowMs: 48 * 3600 * 1000,   // 发布者见证窗口
     redemptionWindowMs: 7 * 24 * 3600 * 1000, // 权益核销窗口

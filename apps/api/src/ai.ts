@@ -1,7 +1,6 @@
 import { spawn } from 'node:child_process'
 import type { FastifyInstance } from 'fastify'
 import { config } from './config.ts'
-import { db } from './db.ts'
 import { currentUser } from './session.ts'
 
 /**
@@ -202,49 +201,4 @@ export async function aiRoutes(app: FastifyInstance) {
     }
   })
 
-  app.post('/api/ai/recommend', async (req, reply) => {
-    const me = currentUser(req)
-    if (!me) return reply.code(401).send({ ok: false, error: { code: 'UNAUTHORIZED', message: '请先登录' } })
-    const rows = db.prepare(
-      `SELECT t.*, u.trust_score AS publisher_trust FROM tasks t JOIN users u ON u.id = t.publisher_id
-        WHERE t.status = 'open' AND t.publisher_id != ? ORDER BY t.created_at DESC LIMIT 20`,
-    ).all(me.id) as any[]
-    if (!rows.length) return { ok: true, data: { picks: [], source: 'rules' } }
-
-    const shortlist = rows.map((t) => ({
-      id: t.id, title: t.title, skills: JSON.parse(t.skills_json || '[]'),
-      area: t.area, startAt: t.start_at, endAt: t.end_at, reward: t.reward_grains,
-    }))
-    const profile = {
-      skills: JSON.parse(me.skills_json || '[]'), area: me.area,
-      slots: JSON.parse(me.slots_json || '[]'), trust: me.trust_score,
-    }
-    const prompt = [
-      '你是时鉴 DAO 的撮合助手。只从给定清单里挑，不许新增。',
-      '只输出 JSON：{"picks":[{"id":"清单里的 id","score":0到1,"reason":"<=30字，点出技能/时间/距离的具体依据"}]}',
-      `我的资料：${JSON.stringify(profile)}`,
-      `任务清单：${JSON.stringify(shortlist)}`,
-    ].join('\n')
-
-    const r = await ask(prompt)
-    const parsed = r ? extractJson(r.text) : null
-    const byId = new Map(rows.map((t) => [t.id, t]))
-    if (parsed?.picks?.length) {
-      const picks = parsed.picks
-        .filter((p: any) => byId.has(p.id))
-        .slice(0, 5)
-        .map((p: any) => ({
-          id: p.id,
-          title: (byId.get(p.id) as any).title,
-          score: Number(p.score) || 0,
-          reason: String(p.reason ?? '').slice(0, 40),
-        }))
-      if (picks.length) return { ok: true, data: { picks, source: r!.source } }
-    }
-    const picks = rows
-      .map((t) => ({ id: t.id, title: t.title, ...scoreTask(t, me) }))
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 5)
-    return { ok: true, data: { picks, source: 'rules' } }
-  })
 }

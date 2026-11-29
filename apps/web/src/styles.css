@@ -272,12 +272,9 @@ textarea { resize: vertical; line-height: 1.65; }
 .record-dot { position: absolute; left: -16px; top: 8px; width: 7px; height: 7px; border-radius: 50%; background: var(--seal); }
 .record-body { flex: 1; min-width: 0; border: 1px solid var(--line); background: var(--paper-2); padding: 14px; }
 .record-author { font-family: var(--serif); font-size: 15px; }
-.record-photos { display: grid; gap: 6px; margin: 10px 0; }
-.record-photos.n1 { grid-template-columns: 1fr; }
-.record-photos.n2 { grid-template-columns: 1fr 1fr; }
-.record-photos.n3 { grid-template-columns: 1.4fr 1fr 1fr; }
-.record-photos img { width: 100%; aspect-ratio: 4/3; max-height: 320px; object-fit: cover; border: 1px solid var(--line-soft); }
-.record-photos.n1 img { aspect-ratio: 16/10; }
+.record-photos { display: flex; gap: 8px; margin: 10px 0; flex-wrap: wrap; }
+.record-photos img { width: 132px; height: 132px; object-fit: cover; border: 1px solid var(--line-soft); }
+.record-photos.n1 img { width: 100%; max-width: 440px; height: 208px; }
 .record-text { font-size: 14px; color: #3c4c44; margin: 6px 0 10px; white-space: pre-wrap; }
 .record-foot { padding-top: 8px; border-top: 1px dashed var(--line-soft); }
 .wit-btn { border: 1px solid var(--line); background: transparent; padding: 5px 12px; font-size: 12.5px; cursor: pointer; color: var(--muted); }
@@ -290,6 +287,10 @@ textarea { resize: vertical; line-height: 1.65; }
 .record-mini-photo img { width: 100%; height: 100%; object-fit: cover; }
 .photo-fallback { width: 100%; height: 100%; background: linear-gradient(140deg, var(--brass-soft), var(--line)); }
 .record-note { font-size: 13px; color: #3c4c44; margin: 4px 0 0; }
+
+.mini-btn { border: 1px solid var(--line); background: transparent; padding: 4px 10px; font-size: 12px; cursor: pointer; color: var(--muted); }
+.mini-btn:hover { border-color: var(--seal); color: var(--seal); }
+.mini-link { font-size: 12px; color: var(--seal); border-bottom: 1px solid var(--seal); }
 
 /* 提示条 */
 .banner-ok { border-left: 3px solid var(--ok); background: #e9f1e9; padding: 10px 14px; font-size: 13.5px; margin: 12px 0; }

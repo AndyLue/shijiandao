@@ -28,8 +28,16 @@ export async function shareRoutes(app: FastifyInstance) {
       title = `[时鉴] ${r.title}`
       summary = `${r.price_grains} 稻米可兑 · ${r.nickname ?? '提供方'} · ${String(r.usage_note ?? '').slice(0, 30)}`
       url = `${config.appOrigin}/share/right/${r.id}`
+    } else if (type === 'record') {
+      const r = db.prepare(
+        `SELECT r.id, r.note, r.created_at, u.nickname FROM records r JOIN users u ON u.id = r.user_id WHERE r.id = ?`,
+      ).get(id) as any
+      if (!r) return reply.code(404).send({ ok: false, error: { code: 'NOT_FOUND', message: '记录不存在' } })
+      title = `[时鉴] ${r.nickname} 的实践记录`
+      summary = String(r.note).slice(0, 40)
+      url = `${config.appOrigin}/share/record/${r.id}`
     } else {
-      return reply.code(400).send({ ok: false, error: { code: 'INVALID_INPUT', message: 'type 只能是 task / right' } })
+      return reply.code(400).send({ ok: false, error: { code: 'INVALID_INPUT', message: 'type 只能是 record / task / right' } })
     }
 
     try {

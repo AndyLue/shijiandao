@@ -2,9 +2,6 @@ import { NavLink, Outlet, Route, Routes, Link, useLocation } from 'react-router-
 import { useAuth } from './lib/auth.tsx'
 import Home from './pages/Home.tsx'
 import Chain from './pages/Chain.tsx'
-import Rights from './pages/Rights.tsx'
-import RightNew from './pages/RightNew.tsx'
-import Wallet from './pages/Wallet.tsx'
 import Me from './pages/Me.tsx'
 import Login from './pages/Login.tsx'
 
@@ -30,8 +27,6 @@ function TopBar() {
         <nav className="nav">
           <NavLink to="/" end>首页</NavLink>
           <NavLink to="/chain">实践链</NavLink>
-          <NavLink to="/rights">权益</NavLink>
-          <NavLink to="/wallet">稻米</NavLink>
           <NavLink to="/me">我的</NavLink>
         </nav>
         <div className="topbar-right">
@@ -54,7 +49,6 @@ function TabBar() {
       <NavLink to="/" end><span>首页</span></NavLink>
       <NavLink to="/chain"><span>实践链</span></NavLink>
       <NavLink to="/chain?write=1"><span className="tab-main">记一笔</span></NavLink>
-      <NavLink to="/rights"><span>权益</span></NavLink>
       <NavLink to="/me"><span>{user ? '我的' : '登录'}</span></NavLink>
     </nav>
   )
@@ -73,7 +67,7 @@ function Layout() {
           </div>
           <div className="foot-links">
             <a href="https://xjdao.net" target="_blank" rel="noreferrer">乡建 DAO</a>
-            <Link to="/rights">稻米规则</Link>
+            <Link to="/me">稻米规则</Link>
           </div>
         </div>
       </footer>
@@ -88,9 +82,6 @@ export default function App() {
       <Route element={<Layout />}>
         <Route index element={<Home />} />
         <Route path="chain" element={<Chain />} />
-        <Route path="rights" element={<Rights />} />
-        <Route path="rights/new" element={<RightNew />} />
-        <Route path="wallet" element={<Wallet />} />
         <Route path="me" element={<Me />} />
         <Route path="login" element={<Login />} />
         <Route path="*" element={<div className="wrap page"><h1>走错了</h1><p><Link to="/">回首页</Link></p></div>} />

@@ -1,17 +1,17 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { api, type Redemption, type User, type WalletData } from '../lib/api.ts'
+import { api, type User } from '../lib/api.ts'
 import { useAuth } from '../lib/auth.tsx'
-import { Money } from '../components/Bits.tsx'
 import type { RecordItem } from './Home.tsx'
 
 const SKILLS = ['摄影', '文案', '木工', '做饭', '向导', '农活', '设计', '翻译', '带孩子', '开车', '竹编']
 
+type Payment = { id: string; kind: string; amount: string; status: string; resultId: string | null; createdAt: string; paidAt: string | null }
+
 export default function Me() {
   const { user, loading, refresh } = useAuth()
-  const [wallet, setWallet] = useState<WalletData | null>(null)
   const [records, setRecords] = useState<RecordItem[]>([])
-  const [redeems, setRedeems] = useState<Redemption[]>([])
+  const [payments, setPayments] = useState<Payment[]>([])
   const [editing, setEditing] = useState(false)
   const [form, setForm] = useState({ nickname: '', bio: '', area: '', skills: [] as string[] })
   const [busy, setBusy] = useState(false)
@@ -19,27 +19,25 @@ export default function Me() {
   useEffect(() => {
     if (!user) return
     setForm({ nickname: user.nickname, bio: user.bio, area: user.area, skills: user.skills })
-    api.get<WalletData>('/api/wallet').then(setWallet).catch(() => {})
     api.get<RecordItem[]>('/api/records?scope=mine').then(setRecords).catch(() => {})
-    api.get<Redemption[]>('/api/redemptions?role=user').then(setRedeems).catch(() => {})
+    api.get<Payment[]>('/api/payments').then(setPayments).catch(() => {})
   }, [user])
 
   if (!loading && !user) {
-    return <div className="wrap page narrow"><h1>我的</h1><p className="muted">登录后管理资料与稻米。</p><Link className="btn" to="/login?next=/me">去登录</Link></div>
+    return <div className="wrap page narrow"><h1>我的</h1><p className="muted">登录后管理资料与实践链。</p><Link className="btn" to="/login?next=/me">去登录</Link></div>
   }
   if (!user) return <div className="wrap page"><p className="muted">…</p></div>
 
   async function save() {
     setBusy(true)
-    try {
-      await api.patch<User>('/api/me', form)
-      await refresh()
-      setEditing(false)
-    } finally { setBusy(false) }
+    try { await api.patch<User>('/api/me', form); await refresh(); setEditing(false) }
+    finally { setBusy(false) }
   }
-
   const toggle = (s: string) =>
     setForm((f) => ({ ...f, skills: f.skills.includes(s) ? f.skills.filter((x) => x !== s) : [...f.skills, s].slice(0, 8) }))
+
+  const paidCount = payments.filter((p) => p.status === 'paid').length
+  const spent = payments.filter((p) => p.status === 'paid').reduce((n, p) => n + Number(p.amount), 0)
 
   return (
     <div className="wrap page">
@@ -74,10 +72,10 @@ export default function Me() {
         </section>
       )}
 
-      <section className="wallet-grid">
-        <Link className="wallet-card" to="/wallet"><span className="muted small">可用稻米</span><Money value={wallet?.available ?? '0'} size="lg" /></Link>
-        <div className="wallet-card"><span className="muted small">托管中</span><Money value={wallet?.frozen ?? '0'} /></div>
-        <div className="wallet-card"><span className="muted small">实践记录</span><div className="big-num">{records.length}</div></div>
+      <section className="stat-row">
+        <div><b>{records.length}</b><span>条实践</span></div>
+        <div><b>{paidCount}</b><span>次付稻米</span></div>
+        <div><b>{spent}</b><span>累计稻米</span></div>
       </section>
 
       <section className="section">
@@ -87,7 +85,7 @@ export default function Me() {
         </header>
         {records.length === 0 && <p className="muted small">还没有记录。</p>}
         <ul className="list">
-          {records.slice(0, 5).map((r) => (
+          {records.slice(0, 6).map((r) => (
             <li key={r.id}>
               <div className="row between">
                 <div>{r.note.slice(0, 40)}{r.note.length > 40 ? '…' : ''}</div>
@@ -99,33 +97,30 @@ export default function Me() {
       </section>
 
       <section className="section">
-        <header className="section-head"><div><span className="eyebrow">我的兑换</span><h2>票根</h2></div></header>
-        {redeems.length === 0 && <p className="muted small">还没兑换过。<Link to="/rights">去看看</Link></p>}
-        <div className="grid-2">
-          {redeems.map((d) => (
-            <article key={d.id} className="ticket-card">
+        <header className="section-head"><div><span className="eyebrow">稻米</span><h2>支付记录</h2></div></header>
+        {payments.length === 0 && <p className="muted small">还没有支付记录。</p>}
+        <ul className="list">
+          {payments.map((p) => (
+            <li key={p.id}>
               <div className="row between">
-                <span className="eyebrow" style={{ margin: 0 }}>
-                  {d.status === 'paid' ? '待核销' : d.status === 'redeemed' ? '已核销' : '已退回'}
-                </span>
-                <Money value={d.payGrains} size="sm" />
+                <div>
+                  <div>{p.kind === 'record' ? '实践存证' : p.kind}</div>
+                  <div className="muted small">{new Date(p.createdAt).toLocaleString('zh-CN')} · {p.status === 'paid' ? '已支付' : p.status === 'pending' ? '待支付' : p.status}</div>
+                </div>
+                <span className="mono">{p.amount} 稻米</span>
               </div>
-              <h3>{d.title}</h3>
-              <div className="voucher-code">{d.code}</div>
-              <p className="muted small">{d.counterpart.nickname} · 有效至 {new Date(d.expiresAt).toLocaleDateString('zh-CN')}</p>
-            </article>
+            </li>
           ))}
-        </div>
+        </ul>
       </section>
 
       <section className="section">
         <div className="panel">
           <span className="eyebrow">规则</span>
           <ul className="rules">
-            <li>稻米不可提现、不可转账、不可交易，只能在平台内兑换权益。</li>
-            <li>实践记录写入后不可编辑；照片与时间戳一起做 sha256 存证。</li>
-            <li>兑换时稻米进入托管，提供方核销后到账；7 天未核销自动核销。</li>
-            <li>余额 = 所有流水之和，任何变动先记流水再改余额。</li>
+            <li>每写一条实践记录付 {10} 稻米，收款由乡建 DAO 的 Rice 收银台完成，本平台不存稻米余额。</li>
+            <li>记录写入后不可编辑；照片与正文、服务端时间戳一起做 sha256 存证。</li>
+            <li>稻米不可提现、不可转账；平台没有站内转账能力。</li>
           </ul>
         </div>
       </section>

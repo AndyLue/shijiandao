@@ -3,18 +3,14 @@ import { createReadStream, existsSync, statSync } from 'node:fs'
 import { extname, join, normalize } from 'node:path'
 import { config } from './config.ts'
 import { db } from './db.ts'
-import { startJobs } from './jobs.ts'
 import { mockSettle, RiceError } from './rice.ts'
 import { authRoutes } from './routes/auth.ts'
-import { taskRoutes } from './routes/tasks.ts'
-import { rightsRoutes } from './routes/rights.ts'
-import { walletRoutes } from './routes/wallet.ts'
-import { adminRoutes } from './routes/admin.ts'
 import { shareRoutes } from './routes/share.ts'
 import { uploadRoutes } from './routes/uploads.ts'
 import { aiRoutes } from './ai.ts'
 import { recordRoutes } from './routes/records.ts'
-import { buildShareText, TASK_STATUS } from './shared.ts'
+import { paymentRoutes, startPaymentReconcile } from './routes/payments.ts'
+import { buildShareText } from './shared.ts'
 
 const app = Fastify({
   logger: {
@@ -80,12 +76,9 @@ app.get('/healthz', async () => ({
 }))
 
 await app.register(authRoutes)
-if (config.modules.tasks) await app.register(taskRoutes)
-await app.register(rightsRoutes)
-await app.register(walletRoutes)
-if (config.modules.admin) await app.register(adminRoutes)
 await app.register(shareRoutes)
 await app.register(recordRoutes)
+await app.register(paymentRoutes)
 await app.register(uploadRoutes)
 await app.register(aiRoutes)
 
@@ -130,20 +123,15 @@ app.post('/mock-checkout/:id/back', async (req, reply) => {
 app.get('/share/:type/:id', async (req, reply) => {
   const { type, id } = req.params as { type: string; id: string }
   let title = '', summary = '', amount = '', target = `${config.appOrigin}/`
-  if (type === 'task') {
-    const t = db.prepare('SELECT * FROM tasks WHERE id = ?').get(id) as any
-    if (!t) return reply.code(404).type('text/html').send(PAGE('找不到', '<h1>页面不存在</h1>'))
-    title = t.title
-    summary = `${TASK_STATUS[t.status as keyof typeof TASK_STATUS] ?? t.status} · ${String(t.description).slice(0, 60)}`
-    amount = t.reward_grains
-    target = `${config.appOrigin}/tasks/${t.id}`
-  } else if (type === 'right') {
-    const r = db.prepare('SELECT * FROM rights WHERE id = ?').get(id) as any
+  if (type === 'record') {
+    const r = db.prepare(
+      `SELECT r.*, u.nickname FROM records r JOIN users u ON u.id = r.user_id WHERE r.id = ?`,
+    ).get(id) as any
     if (!r) return reply.code(404).type('text/html').send(PAGE('找不到', '<h1>页面不存在</h1>'))
-    title = r.title
-    summary = String(r.usage_note ?? '')
-    amount = r.price_grains
-    target = `${config.appOrigin}/rights`
+    title = `[时鉴] ${r.nickname} 的实践记录`
+    summary = String(r.note).slice(0, 60)
+    amount = ''
+    target = `${config.appOrigin}/share/record/${r.id}`
   } else {
     return reply.code(404).type('text/html').send(PAGE('找不到', '<h1>页面不存在</h1>'))
   }
@@ -202,7 +190,7 @@ app.get('/*', async (req, reply) => {
   return reply.send(createReadStream(file))
 })
 
-startJobs((m) => app.log.info(m))
+startPaymentReconcile((m) => app.log.info(m))
 
 await app.listen({ port: config.port, host: '0.0.0.0' })
 app.log.warn(`时鉴 API 已启动 http://localhost:${config.port} | riceMock=${config.rice.mock} xjdaoReady=${Boolean(config.xjdao.clientId)}`)
