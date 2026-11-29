@@ -27,13 +27,15 @@ export async function authRoutes(app: FastifyInstance) {
       xjdaoReady,
       auth: {
         provider: config.xjdao.provider,
+        label: config.xjdao.provider === 'semi' ? 'Semi' : 'xjdao',
+        startPath: `/auth/${config.xjdao.provider}/start`,
         ready: xjdaoReady,
         frontendUrl: config.xjdao.frontendUrl,
         scope: config.xjdao.scope,
         redirectUri: config.xjdao.redirectUri,
         missing: [
-          !config.xjdao.clientId && 'XJDAO_CLIENT_ID',
-          !config.xjdao.clientSecret && 'XJDAO_CLIENT_SECRET',
+          !config.xjdao.clientId && (config.xjdao.provider === 'semi' ? 'SEMI_CLIENT_ID' : 'XJDAO_CLIENT_ID'),
+          !config.xjdao.clientSecret && (config.xjdao.provider === 'semi' ? 'SEMI_CLIENT_SECRET' : 'XJDAO_CLIENT_SECRET'),
         ].filter(Boolean),
       },
       composeUrl: config.composeUrl,
@@ -161,6 +163,14 @@ export async function authRoutes(app: FastifyInstance) {
       return fail('登录过程中出现网络异常，请重试')
     }
   })
+
+  // Semi 模式的别名：Semi 应用登记的是 /auth/semi/callback，这里转到同一套实现
+  for (const [alias, target] of [['/auth/semi/start', '/auth/xjdao/start'], ['/auth/semi/callback', '/auth/xjdao/callback']]) {
+    app.get(alias, async (req, reply) => {
+      const qs = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : ''
+      return reply.code(303).header('location', target + qs).send()
+    })
+  }
 
   app.post('/api/auth/dev-login', async (req, reply) => {
     if (!config.devLogin) return reply.code(404).send({ ok: false, error: { code: 'NOT_FOUND', message: '未开放' } })

@@ -18,20 +18,23 @@ export const config = {
     return {
       provider,
       /** 浏览器授权页 origin */
-      frontendUrl: str(
-        env.XJDAO_FRONTEND_ORIGIN,
-        str(env.XJDAO_FRONTEND_URL, isSemi ? 'https://www.semi.im' : 'https://xjdao.net'),
-      ),
+      frontendUrl: isSemi
+        ? str(env.SEMI_FRONTEND_URL, 'https://www.semi.im')
+        : str(env.XJDAO_FRONTEND_ORIGIN, str(env.XJDAO_FRONTEND_URL, 'https://xjdao.net')),
       /** 换码 / UserInfo 的 origin，同时作为本地身份的命名空间 */
       issuer: str(env.XJDAO_API_ORIGIN, str(env.XJDAO_ISSUER, isSemi ? 'https://api.semi.im' : 'https://xjdao.net')),
       authorizePath: '/oauth/authorize',
       tokenPath: isSemi ? '/oauth/token' : '/api/oauth/token',
       userinfoPath: isSemi ? '/oauth/userinfo' : '/api/oauth/userinfo',
       /** xjdao 用 identity，Semi 用 openid */
-      scope: str(env.XJDAO_SCOPE, isSemi ? 'openid profile' : 'identity profile posts:write'),
-      clientId: str(env.XJDAO_CLIENT_ID),
-      clientSecret: str(env.XJDAO_CLIENT_SECRET),
-      redirectUri: str(env.XJDAO_REDIRECT_URI, 'http://localhost:5174/auth/xjdao/callback'),
+      // Semi 不认 identity / posts:write，写了会授权失败
+      scope: isSemi ? str(env.SEMI_SCOPE, 'openid profile') : str(env.XJDAO_SCOPE, 'identity profile posts:write'),
+      // 两套凭证分开读：Semi 用 SEMI_*，xjdao 用 XJDAO_*
+      clientId: isSemi ? str(env.SEMI_CLIENT_ID, str(env.XJDAO_CLIENT_ID)) : str(env.XJDAO_CLIENT_ID),
+      clientSecret: isSemi ? str(env.SEMI_CLIENT_SECRET, str(env.XJDAO_CLIENT_SECRET)) : str(env.XJDAO_CLIENT_SECRET),
+      redirectUri: isSemi
+        ? str(env.SEMI_REDIRECT_URI, str(env.XJDAO_REDIRECT_URI, `${str(env.APP_ORIGIN, 'http://localhost:5174')}/auth/semi/callback`))
+        : str(env.XJDAO_REDIRECT_URI, `${str(env.APP_ORIGIN, 'http://localhost:5174')}/auth/xjdao/callback`),
       trustField: str(env.XJDAO_TRUST_FIELD),
     }
   })(),

@@ -34,6 +34,7 @@ export const api = {
 
 export interface AppConfig {
   appOrigin: string; devLogin: boolean; riceMock: boolean; xjdaoReady: boolean
+  auth?: { provider: string; label: string; startPath: string; ready: boolean; frontendUrl: string; scope: string; redirectUri: string; missing: string[] }
   composeUrl: string; trustAvailable: boolean
   rules: { witnessWindowMs: number; redemptionWindowMs: number; maxRejects: number; seedSingleLimit: number; seedDailyLimit: number }
 }
