@@ -17,7 +17,7 @@ pnpm install
 cp .env.example .env      # DEV_LOGIN=1 + RICE_MOCK=1 + AGENT_KEY=...
 pnpm dev                  # API :8788 / Web :5174
 node scripts/demo.mjs     # 2 商品 + 2 任务 + 2 笔真实成交 + 3 条记录
-node scripts/smoke.mjs    # 34 项断言
+node scripts/smoke.mjs    # 38 项断言
 ```
 
 登录：右上「登录」→ **alice（发布者/提供者）/ bob（抢单/买家）/ carol**。
@@ -85,6 +85,7 @@ POST /v1/payment-intents（收款方凭证）→ 202 checkoutUrl
 | `/tasks` | 任务 / 商品 两个 tab，发布与列表 |
 | `/tasks/:id` | 抢单 / 购买 / 提交 / 见证 / 付款 |
 | `/chain` | 实践链时间轴 + 手动补一条 + 补照片 + 分享 |
+| `/chat` | 智能体对话：发布 / 抢单 / 提交 / 写链，可附图 |
 | `/me` | 资料、收款应用绑定、我的记录、支付记录 |
 | `/login` | xjdao 登录 + 开发登录 |
 
@@ -122,7 +123,7 @@ AGENT_KEY=<AI 写链密钥>
 
 ## 9. 验收
 
-`node scripts/smoke.mjs` → 34/34：
+`node scripts/smoke.mjs` → 38/38：
 
 ```
 登录 → 上传 → 手动记录 → 补照片 → 发布任务 → 禁自抢 → 抢单 → 禁重复抢

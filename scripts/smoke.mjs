@@ -181,6 +181,25 @@ check('分享文本 ≤300 且含落地页', text.length > 0 && text.length <= 3
 const landing = await A.call('GET', `/share/record/${manual.json?.data?.id}`)
 check('分享落地页可打开', landing.status === 200 && landing.text.includes('时鉴'))
 
+/* ---------- 智能体接口 ---------- */
+const badKey = await fetch(BASE + '/api/agent/me?handle=x', { headers: { 'x-agent-key': 'wrong' } })
+check('agent key 错误被拒（401）', badKey.status === 401)
+
+const agentPub = await fetch(BASE + '/api/agent/tasks', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json', 'x-agent-key': AGENT_KEY },
+  body: JSON.stringify({ handle: `pa_${stamp}`, title: `智能体发起的任务 ${stamp}`, description: '验证智能体发布链路，赏金 15 稻米。', rewardGrains: '15', area: '松阳' }),
+})
+const agentTask = await agentPub.json().catch(() => null)
+check('智能体可发布任务（含 speak 回执）', agentPub.status === 200 && agentTask?.ok === true && !!agentTask?.speak && !!agentTask?.data?.id, agentTask?.speak ?? '')
+
+const agentMarket = await fetch(BASE + `/api/agent/market?handle=pa_${stamp}&kind=task`, { headers: { 'x-agent-key': AGENT_KEY } })
+const agentMarketJson = await agentMarket.json().catch(() => null)
+check('智能体可查市场', agentMarket.status === 200 && Array.isArray(agentMarketJson?.data) && agentMarketJson.data.some((t) => t.id === agentTask?.data?.id))
+
+const chatHealth = await client().call('GET', '/api/chat/health')
+check('对话接口在线', chatHealth.status === 200 && chatHealth.json?.data?.enabled === true)
+
 const ai = await client().call('GET', '/api/ai/health')
 check('智能体探活', ai.status === 200 && ai.json?.data?.enabled === true)
 

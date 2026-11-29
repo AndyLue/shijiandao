@@ -8,6 +8,8 @@ import { authRoutes } from './routes/auth.ts'
 import { shareRoutes } from './routes/share.ts'
 import { uploadRoutes } from './routes/uploads.ts'
 import { aiRoutes } from './ai.ts'
+import { agentRoutes } from './routes/agent.ts'
+import { chatRoutes } from './routes/chat.ts'
 import { taskRoutes } from './routes/tasks.ts'
 import { recordRoutes } from './routes/records.ts'
 import { paymentRoutes, startPaymentReconcile } from './routes/payments.ts'
@@ -79,6 +81,8 @@ app.get('/healthz', async () => ({
 await app.register(authRoutes)
 await app.register(shareRoutes)
 await app.register(taskRoutes)
+await app.register(agentRoutes)
+await app.register(chatRoutes)
 await app.register(recordRoutes)
 await app.register(paymentRoutes)
 await app.register(uploadRoutes)

@@ -1,6 +1,7 @@
 import { NavLink, Outlet, Route, Routes, Link, useLocation } from 'react-router-dom'
 import { useAuth } from './lib/auth.tsx'
 import Home from './pages/Home.tsx'
+import Chat from './pages/Chat.tsx'
 import Tasks from './pages/Tasks.tsx'
 import TaskDetail from './pages/TaskDetail.tsx'
 import Chain from './pages/Chain.tsx'
@@ -30,6 +31,7 @@ function TopBar() {
           <NavLink to="/" end>首页</NavLink>
           <NavLink to="/tasks">任务</NavLink>
           <NavLink to="/chain">实践链</NavLink>
+          <NavLink to="/chat">智能体</NavLink>
           <NavLink to="/me">我的</NavLink>
         </nav>
         <div className="topbar-right">
@@ -51,7 +53,7 @@ function TabBar() {
     <nav className="tabbar">
       <NavLink to="/tasks"><span>任务</span></NavLink>
       <NavLink to="/chain"><span>实践链</span></NavLink>
-      <NavLink to="/tasks?new=1"><span className="tab-main">发布</span></NavLink>
+      <NavLink to="/chat"><span>智能体</span></NavLink>
       <NavLink to="/me"><span>{user ? '我的' : '登录'}</span></NavLink>
     </nav>
   )
@@ -87,6 +89,7 @@ export default function App() {
         <Route path="tasks" element={<Tasks />} />
         <Route path="tasks/:id" element={<TaskDetail />} />
         <Route path="chain" element={<Chain />} />
+        <Route path="chat" element={<Chat />} />
         <Route path="me" element={<Me />} />
         <Route path="login" element={<Login />} />
         <Route path="*" element={<div className="wrap page"><h1>走错了</h1><p><Link to="/">回首页</Link></p></div>} />

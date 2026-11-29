@@ -23,7 +23,7 @@ export function payeeCredential(payeeUserId: string | null): string | undefined 
 export async function startPayment(input: {
   payerId: string
   payeeUserId: string | null
-  kind: 'task' | 'record' | 'order'
+  kind: 'task' | 'goods' | 'record' | 'order'
   amount: string
   payload: any
   note?: string
