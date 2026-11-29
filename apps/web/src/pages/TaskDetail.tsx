@@ -20,11 +20,21 @@ export default function TaskDetail() {
   const state = params.get('state')
   const justShared = params.get('share') === '1'
   const [shareMsg, setShareMsg] = useState('')
+  const [shareText, setShareText] = useState('')
+  const [composeUrl, setComposeUrl] = useState('https://xjdao.net/compose')
 
   const load = useCallback(async () => {
     try { setTask(await api.get<Task>(`/api/tasks/${id}`)) } catch (e: any) { setError(e.message) }
   }, [id])
   useEffect(() => { void load() }, [load])
+  const t_kind_hint = task?.kind ?? 'task'
+  useEffect(() => {
+    if (!justShared) return
+    // 文档要求：剪贴板失败时用户还能手动复制，所以文案必须可见
+    api.get<{ text: string; composeUrl: string }>(`/api/share/${t_kind_hint}/${id}/text`)
+      .then((d) => { setShareText(d.text); setComposeUrl(d.composeUrl) })
+      .catch(() => {})
+  }, [justShared, id])
 
   async function act(fn: () => Promise<any>) {
     setBusy(true); setError('')
@@ -53,7 +63,8 @@ export default function TaskDetail() {
     const win = window.open('', '_blank')
     try {
       const d = await api.get<{ text: string; composeUrl: string }>(`/api/share/${t.kind === 'goods' ? 'goods' : 'task'}/${t.id}/text`)
-      try { await navigator.clipboard.writeText(d.text) } catch { /* ignore */ }
+      setShareText(d.text); setComposeUrl(d.composeUrl)
+      try { await navigator.clipboard.writeText(d.text) } catch { /* 失败也能手动复制 */ }
       if (win) win.location.href = d.composeUrl
       setShareMsg('文案已复制，广场已打开：粘贴 → 发布。')
       await api.post('/api/share/events', { refType: t.kind, refId: t.id, action: 'copy' }).catch(() => {})
@@ -79,8 +90,7 @@ export default function TaskDetail() {
       {state === 'paid' && <p className="banner-ok">稻米已付给对方，这笔交易已经记进双方的实践链。</p>}
       {justShared && (
         <p className="banner-ok">
-          已同步到乡建广场：文案已复制，发布页已打开，粘贴 → 发布即可。
-          {!t.isPublisher && '（只有发布者能发）'}
+          已生成分享文案，发布页已打开：粘贴 → 发布即可。
         </p>
       )}
 
@@ -189,6 +199,22 @@ export default function TaskDetail() {
               <button className="btn btn-ghost" disabled={busy} onClick={() => act(() => api.post(`/api/tasks/${t.id}/cancel`))}>
                 {isGoods ? '下架' : '取消任务'}
               </button>
+            )}
+
+            {shareText && (
+              <div className="stack">
+                <label className="field">
+                  <span>分享内容（≤300 字，可手动复制）</span>
+                  <textarea rows={4} readOnly value={shareText} onFocus={(e) => e.currentTarget.select()} />
+                </label>
+                <div className="row gap">
+                  <button type="button" className="btn btn-sm" onClick={async () => {
+                    try { await navigator.clipboard.writeText(shareText); setShareMsg('已复制。') }
+                    catch { setShareMsg('请手动全选复制。') }
+                  }}>复制</button>
+                  <a className="btn btn-sm btn-ghost" href={composeUrl} target="_blank" rel="noopener noreferrer">打开乡建发布页</a>
+                </div>
+              </div>
             )}
 
             {t.status === 'completed' && <p className="muted small">已完成，双方实践链各多一条记录。</p>}
