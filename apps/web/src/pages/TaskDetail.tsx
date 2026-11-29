@@ -18,6 +18,8 @@ export default function TaskDetail() {
   const [rejectReason, setRejectReason] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
   const state = params.get('state')
+  const justShared = params.get('share') === '1'
+  const [shareMsg, setShareMsg] = useState('')
 
   const load = useCallback(async () => {
     try { setTask(await api.get<Task>(`/api/tasks/${id}`)) } catch (e: any) { setError(e.message) }
@@ -45,6 +47,19 @@ export default function TaskDetail() {
     } catch (e: any) { setError(e.message); setBusy(false) }
   }
 
+  /** 分享到乡建广场：复制文案 + 打开 /compose（接口没有预填能力，需粘贴发布） */
+  async function share() {
+    setShareMsg('')
+    const win = window.open('', '_blank')
+    try {
+      const d = await api.get<{ text: string; composeUrl: string }>(`/api/share/${t.kind === 'goods' ? 'goods' : 'task'}/${t.id}/text`)
+      try { await navigator.clipboard.writeText(d.text) } catch { /* ignore */ }
+      if (win) win.location.href = d.composeUrl
+      setShareMsg('文案已复制，广场已打开：粘贴 → 发布。')
+      await api.post('/api/share/events', { refType: t.kind, refId: t.id, action: 'copy' }).catch(() => {})
+    } catch (e: any) { win?.close(); setShareMsg(e.message) }
+  }
+
   async function checkout(path: string) {
     setBusy(true); setError('')
     try {
@@ -62,6 +77,12 @@ export default function TaskDetail() {
     <div className="wrap page">
       <nav className="crumb"><Link to="/tasks">{isGoods ? '商品' : '任务'}</Link><span>/</span><span>{t.title}</span></nav>
       {state === 'paid' && <p className="banner-ok">稻米已付给对方，这笔交易已经记进双方的实践链。</p>}
+      {justShared && (
+        <p className="banner-ok">
+          已同步到乡建广场：文案已复制，发布页已打开，粘贴 → 发布即可。
+          {!t.isPublisher && '（只有发布者能发）'}
+        </p>
+      )}
 
       <div className="detail-grid">
         <div>
@@ -160,6 +181,9 @@ export default function TaskDetail() {
                 </button>
               </div>
             )}
+
+            <button className="btn btn-ghost" onClick={share}>分享到乡建广场</button>
+            {shareMsg && <p className="hint">{shareMsg}</p>}
 
             {t.isPublisher && t.status === 'open' && (
               <button className="btn btn-ghost" disabled={busy} onClick={() => act(() => api.post(`/api/tasks/${t.id}/cancel`))}>

@@ -125,7 +125,19 @@ app.post('/mock-checkout/:id/back', async (req, reply) => {
 app.get('/share/:type/:id', async (req, reply) => {
   const { type, id } = req.params as { type: string; id: string }
   let title = '', summary = '', amount = '', target = `${config.appOrigin}/`
-  if (type === 'record') {
+  if (type === 'task' || type === 'goods') {
+    const t = db.prepare(
+      `SELECT t.*, u.nickname FROM tasks t JOIN users u ON u.id = t.publisher_id WHERE t.id = ?`,
+    ).get(id) as any
+    if (!t) return reply.code(404).type('text/html').send(PAGE('找不到', '<h1>页面不存在</h1>'))
+    const isGoods = (t.kind ?? 'task') === 'goods'
+    title = isGoods ? `[时鉴] ${t.title}` : `[时鉴] 用稻米找人：${t.title}`
+    summary = isGoods
+      ? `${t.category ?? '商品'} · ${t.reward_grains} 稻米 · ${t.area ?? ''} · ${String(t.description).slice(0, 30)}`
+      : `${t.reward_grains} 稻米 · ${t.area ?? '乡野'} · ${String(t.description).slice(0, 30)}`
+    amount = `${t.reward_grains} 稻米`
+    target = `${config.appOrigin}/share/${isGoods ? 'goods' : 'task'}/${t.id}`
+  } else if (type === 'record') {
     const r = db.prepare(
       `SELECT r.*, u.nickname FROM records r JOIN users u ON u.id = r.user_id WHERE r.id = ?`,
     ).get(id) as any

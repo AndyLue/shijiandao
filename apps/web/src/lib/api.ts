@@ -62,6 +62,7 @@ export interface Task {
   isWorker: boolean
   latestSubmission: null | { id: string; note: string; photos: string[]; hash: string; seq: number; createdAt: string }
   checkoutUrl?: string
+  share?: { text: string; composeUrl: string; url: string }
 }
 
 export interface PayeeInfo {

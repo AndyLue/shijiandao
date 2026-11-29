@@ -80,6 +80,9 @@ const task = await A.call('POST', '/api/tasks', {
   skills: ['摄影'], area: '松阳', rewardGrains: '30',
 })
 check('发布任务', task.status === 201 && task.json?.data?.status === 'open')
+const shareMeta = task.json?.data?.share
+check('发布即带广场分享文案', !!shareMeta && shareMeta.text.length <= 300 && shareMeta.composeUrl.includes('/compose') && shareMeta.url.includes('/share/task/'),
+  JSON.stringify(shareMeta ?? {}))
 const tid = task.json?.data?.id
 
 const selfClaim = await A.call('POST', `/api/tasks/${tid}/claim`)
@@ -112,6 +115,7 @@ const goods = await A.call('POST', '/api/tasks', {
   area: '松阳', rewardGrains: '80',
 })
 check('发布商品', goods.status === 201 && goods.json?.data?.kind === 'goods')
+check('商品发布也带分享文案', !!goods.json?.data?.share && goods.json.data.share.url.includes('/share/goods/'))
 const gid = goods.json?.data?.id
 
 const buy = await B.call('POST', `/api/tasks/${gid}/buy`)

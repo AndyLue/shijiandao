@@ -10,24 +10,18 @@ export async function shareRoutes(app: FastifyInstance) {
     let title = ''
     let summary = ''
     let url = ''
-    if (type === 'task') {
+    if (type === 'task' || type === 'goods') {
       const t = db.prepare(
-        `SELECT t.id, t.title, t.description, t.reward_grains, n.nickname FROM tasks t
-           JOIN users n ON n.id = t.publisher_id WHERE t.id = ?`,
+        `SELECT t.id, t.title, t.description, t.reward_grains, t.kind, t.category, t.area, n.nickname
+           FROM tasks t JOIN users n ON n.id = t.publisher_id WHERE t.id = ?`,
       ).get(id) as any
-      if (!t) return reply.code(404).send({ ok: false, error: { code: 'NOT_FOUND', message: '任务不存在' } })
-      title = `[时鉴] ${t.title}`
-      summary = `${t.reward_grains} 稻米 · ${t.nickname ?? '发布者'} · ${String(t.description).slice(0, 40)}`
-      url = `${config.appOrigin}/share/task/${t.id}`
-    } else if (type === 'right') {
-      const r = db.prepare(
-        `SELECT r.id, r.title, r.price_grains, r.usage_note, n.nickname FROM rights r
-           JOIN users n ON n.id = r.provider_id WHERE r.id = ?`,
-      ).get(id) as any
-      if (!r) return reply.code(404).send({ ok: false, error: { code: 'NOT_FOUND', message: '权益不存在' } })
-      title = `[时鉴] ${r.title}`
-      summary = `${r.price_grains} 稻米可兑 · ${r.nickname ?? '提供方'} · ${String(r.usage_note ?? '').slice(0, 30)}`
-      url = `${config.appOrigin}/share/right/${r.id}`
+      if (!t) return reply.code(404).send({ ok: false, error: { code: 'NOT_FOUND', message: '不存在' } })
+      const isGoods = (t.kind ?? 'task') === 'goods'
+      title = isGoods ? `[时鉴] ${t.title}` : `[时鉴] 用稻米找人：${t.title}`
+      summary = isGoods
+        ? `${t.category ?? '商品'} · ${t.reward_grains} 稻米 · ${t.area ?? ''}`
+        : `${t.reward_grains} 稻米 · ${t.area ?? '乡野'} · 谁来抢`
+      url = `${config.appOrigin}/share/${isGoods ? 'goods' : 'task'}/${t.id}`
     } else if (type === 'record') {
       const r = db.prepare(
         `SELECT r.id, r.note, r.created_at, u.nickname FROM records r JOIN users u ON u.id = r.user_id WHERE r.id = ?`,
@@ -37,7 +31,7 @@ export async function shareRoutes(app: FastifyInstance) {
       summary = String(r.note).slice(0, 40)
       url = `${config.appOrigin}/share/record/${r.id}`
     } else {
-      return reply.code(400).send({ ok: false, error: { code: 'INVALID_INPUT', message: 'type 只能是 record / task / right' } })
+      return reply.code(400).send({ ok: false, error: { code: 'INVALID_INPUT', message: 'type 只能是 record / task / goods' } })
     }
 
     try {

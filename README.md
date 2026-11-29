@@ -33,6 +33,13 @@ node scripts/smoke.mjs    # 25 项断言
 提供者发布（住宿/餐饮/手艺/物品 + 稻米价）→ 买家「用稻米买」→ 钱进提供者钱包 → 成交
 ```
 
+### 发布即同步广场
+```
+发布任务 / 商品（201 响应直接带 share.text + composeUrl）
+→ 前端自动复制文案 → 自动打开乡建 DAO /compose → 粘贴 → 发布
+```
+> xjdao 没有"发布文章"接口（只有分享文本 + 打开 compose 页），所以最后一步的粘贴与发布由用户确认。
+
 ### 实践链：成交自己长出来
 ```
 成交 → 双方各一条记录（+稻米 / −稻米、对方、哈希）
@@ -63,7 +70,7 @@ POST /v1/payment-intents（收款方凭证）→ 202 checkoutUrl
 | --- | --- |
 | 登录 | OAuth2 + PKCE S256（同意页 `www.semi.im`，API `api.semi.im`） |
 | 收稻米 | `POST /v1/payment-intents` + 查单，按收款方凭证调用 |
-| 分享 | ≤300 字文本 + 打开 `/compose`；落地页 `/share/record/:id` |
+| 分享 | 发布任务/商品时**自动**生成 ≤300 字文案并复制、自动打开 `/compose`；落地页 `/share/task/:id`、`/share/goods/:id` |
 
 接口没有：余额查询、用户间转账、webhook、退款、订单列表。
 

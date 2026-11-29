@@ -5,6 +5,7 @@ import { isCanonicalAmount } from '../shared.ts'
 import { currentUser, type SessionUser } from '../session.ts'
 import { payeeCredential, startPayment } from './payments.ts'
 import { assertCheckoutUrl, createIntent } from '../rice.ts'
+import { buildShareText } from '../shared.ts'
 
 /**
  * 市场：
@@ -97,7 +98,20 @@ export async function taskRoutes(app: FastifyInstance) {
       b.category ? String(b.category).slice(0, 12) : (kind === 'goods' ? '其他' : null),
       nowIso(), nowIso())
     taskEvent(id, me.id, 'created', { reward, kind })
-    return reply.code(201).send({ ok: true, data: taskView(db.prepare('SELECT * FROM tasks WHERE id = ?').get(id), me) })
+    const row = db.prepare('SELECT * FROM tasks WHERE id = ?').get(id) as any
+    // 发布即同步：生成分享文案，客户端立刻复制并打开乡建广场的发布页
+    const share = {
+      text: buildShareText({
+        title: kind === 'goods' ? `[时鉴] ${title}` : `[时鉴] 用稻米找人：${title}`,
+        summary: kind === 'goods'
+          ? `${b.category ?? '商品'} · ${reward} 稻米 · ${row.area ?? ''}`
+          : `${reward} 稻米 · ${row.area ?? '乡野'} · 谁来抢`,
+        url: `${config.appOrigin}/share/${kind === 'goods' ? 'goods' : 'task'}/${id}`,
+      }),
+      composeUrl: config.composeUrl,
+      url: `${config.appOrigin}/share/${kind === 'goods' ? 'goods' : 'task'}/${id}`,
+    }
+    return reply.code(201).send({ ok: true, data: { ...taskView(row, me), share } })
   })
 
   app.get('/api/tasks/:id', async (req, reply) => {

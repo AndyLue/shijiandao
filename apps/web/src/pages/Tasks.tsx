@@ -27,14 +27,22 @@ export default function Tasks() {
   useEffect(() => { load() }, [load])
 
   async function publish() {
+    // 同步开窗，避免 await 之后被拦截
+    const tab = window.open('', '_blank')
     setBusy(true); setError('')
     try {
       const t = await api.post<Task>('/api/tasks', {
         ...form, kind,
         skills: form.skills.split(/[,，\s]+/).filter(Boolean).slice(0, 6),
       })
-      nav(`/tasks/${t.id}`)
-    } catch (e: any) { setError(e.message) } finally { setBusy(false) }
+      // 发布即关联乡建广场：复制文案 + 打开 /compose
+      if (t.share) {
+        try { await navigator.clipboard.writeText(t.share.text) } catch { /* 复制失败不阻断 */ }
+        if (tab) tab.location.href = t.share.composeUrl
+        else window.open(t.share.composeUrl, '_blank')
+      } else if (tab) tab.close()
+      nav(`/tasks/${t.id}?share=1`)
+    } catch (e: any) { tab?.close(); setError(e.message) } finally { setBusy(false) }
   }
 
   return (
