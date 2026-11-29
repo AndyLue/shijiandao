@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { config } from '../config.ts'
 import { db, nowIso, uid } from '../db.ts'
+import { matchCandidates } from '../match.ts'
 import { isCanonicalAmount } from '../shared.ts'
 import { payeeCredential, startPayment } from './payments.ts'
 import { assertCheckoutUrl, createIntent } from '../rice.ts'
@@ -51,7 +52,16 @@ export async function agentRoutes(app: FastifyInstance) {
       b.area ? String(b.area).slice(0, 40) : (user.area ?? null),
       b.address ? String(b.address).slice(0, 80) : null, reward, nowIso(), nowIso())
     taskEvent(id, user.id, 'created', { reward, via: 'agent' })
-    return ok({ id, status: 'open', share: shareOf('task', id) }, `已发布任务「${title}」，赏金 ${reward} 稻米。`)
+    // 发布即给一份定向推荐（只做提示，不改变抢单规则）
+    const row = db.prepare('SELECT * FROM tasks WHERE id = ?').get(id) as any
+    const candidates = matchCandidates(row)
+    const tip = candidates.length
+      ? `可能合适的人：${candidates.map((c) => `${c.nickname}（${c.reason}）`).join('；')}。任务仍然公开，谁都能抢。`
+      : '暂时没有资料对得上的邻居，先公开挂着。'
+    return ok(
+      { id, status: 'open', share: shareOf('task', id), candidates },
+      `已发布任务「${title}」，赏金 ${reward} 稻米。${tip}`,
+    )
   })
 
   app.post('/api/agent/goods', async (req, reply) => {
@@ -239,6 +249,20 @@ export async function agentRoutes(app: FastifyInstance) {
     } catch (e: any) {
       return reply.code(502).send(bad(e?.code ?? 'RICE_UPSTREAM_ERROR', '支付通道不可用'))
     }
+  })
+
+  /* ---------- 定向推荐 ---------- */
+  app.get('/api/agent/match/:taskId', async (req, reply) => {
+    const { error } = auth(req)
+    if (error) return reply.code(401).send(error)
+    const task = db.prepare('SELECT * FROM tasks WHERE id = ?').get((req.params as any).taskId) as any
+    if (!task) return reply.code(404).send(bad('NOT_FOUND', '任务不存在'))
+    if ((task.kind ?? 'task') !== 'task') return reply.code(409).send(bad('NOT_TASK', '只有任务需要找人'))
+    const list = matchCandidates(task)
+    return ok({ taskId: task.id, candidates: list },
+      list.length
+        ? `有 ${list.length} 位可能合适：${list.map((c) => `${c.nickname}（${c.reason}）`).join('；')}。任务仍公开，谁都能抢。`
+        : '暂时没有资料对得上的邻居，先让任务公开挂着。')
   })
 
   /* ---------- 实践链 ---------- */

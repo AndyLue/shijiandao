@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { config } from '../config.ts'
 import { db, nowIso, uid } from '../db.ts'
+import { matchCandidates } from '../match.ts'
 import { isCanonicalAmount } from '../shared.ts'
 import { currentUser, type SessionUser } from '../session.ts'
 import { payeeCredential, startPayment } from './payments.ts'
@@ -84,6 +85,12 @@ export async function taskRoutes(app: FastifyInstance) {
       rows = db.prepare(`SELECT * FROM tasks WHERE ${where.join(' AND ')} ORDER BY created_at DESC LIMIT 50`).all(...args) as any[]
     }
     return { ok: true, data: rows.map((r) => taskView(r, me)) }
+  })
+
+  app.get('/api/tasks/:id/matches', async (req) => {
+    const task = db.prepare('SELECT * FROM tasks WHERE id = ?').get((req.params as any).id) as any
+    if (!task) return { ok: true, data: [] }
+    return { ok: true, data: matchCandidates(task, 6) }
   })
 
   app.post('/api/tasks', async (req, reply) => {

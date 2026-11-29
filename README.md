@@ -17,7 +17,7 @@ pnpm install
 cp .env.example .env      # DEV_LOGIN=1 + RICE_MOCK=1 + AGENT_KEY=...
 pnpm dev                  # API :8788 / Web :5174
 node scripts/demo.mjs     # 2 商品 + 2 任务 + 2 笔真实成交 + 3 条记录
-node scripts/smoke.mjs    # 39 项断言
+node scripts/smoke.mjs    # 41 项断言
 ```
 
 登录：右上「登录」→ **alice（发布者/提供者）/ bob（抢单/买家）/ carol**。
@@ -135,7 +135,7 @@ AGENT_KEY=<AI 写链密钥>
 
 ## 9. 验收
 
-`node scripts/smoke.mjs` → 39/39：
+`node scripts/smoke.mjs` → 41/41：
 
 ```
 登录 → 上传 → 手动记录 → 补照片 → 发布任务 → 禁自抢 → 抢单 → 禁重复抢

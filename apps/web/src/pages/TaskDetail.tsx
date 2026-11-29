@@ -23,12 +23,19 @@ export default function TaskDetail() {
   const [shareText, setShareText] = useState('')
   const [posted, setPosted] = useState<string | null>(null)
   const [composeUrl, setComposeUrl] = useState('https://xjdao.net/compose')
+  const [matches, setMatches] = useState<{ nickname: string; area: string | null; skills: string[]; completed: number; score: number; reason: string }[]>([])
 
   const load = useCallback(async () => {
     try { setTask(await api.get<Task>(`/api/tasks/${id}`)) } catch (e: any) { setError(e.message) }
   }, [id])
   useEffect(() => { void load() }, [load])
   const t_kind_hint = task?.kind ?? 'task'
+  const isOwner = !!user && !!task && task.publisher?.id === user.id
+  const openTask = task?.kind === 'task' && task?.status === 'open'
+  useEffect(() => {
+    if (!isOwner || !openTask) { setMatches([]); return }
+    api.get<typeof matches>(`/api/tasks/${id}/matches`).then(setMatches).catch(() => {})
+  }, [isOwner, openTask, id])
   useEffect(() => {
     if (!t_kind_hint) return
     api.get<{ postUrl: string | null }>(`/api/share/post?refType=${t_kind_hint}&refId=${id}`)
@@ -220,6 +227,21 @@ export default function TaskDetail() {
               <button className="btn btn-ghost" onClick={share}>发布到乡建广场</button>
             )}
             {shareMsg && <p className="hint">{shareMsg}</p>}
+
+            {isOwner && openTask && matches.length > 0 && (
+              <div className="match-box">
+                <p className="notice-title">可能合适的人（任务仍然公开，谁都能抢）</p>
+                <ul className="match-list">
+                  {matches.map((m) => (
+                    <li key={m.nickname}>
+                      <b>{m.nickname}</b>
+                      <span className="muted small">{m.area ?? '—'}{m.completed ? ` · 完成过 ${m.completed} 单` : ''}</span>
+                      <span className="match-why">{m.reason}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
 
             {t.isPublisher && t.status === 'open' && (
               <button className="btn btn-ghost" disabled={busy} onClick={() => act(() => api.post(`/api/tasks/${t.id}/cancel`))}>

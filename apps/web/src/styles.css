@@ -435,3 +435,9 @@ textarea { resize: vertical; line-height: 1.65; }
 .admin-stat b { font-size: 22px; font-family: Arial, sans-serif; letter-spacing: -.02em; }
 .admin-stat span { font-size: 11.5px; color: var(--muted); }
 .chip-brand { background: #efe6ff; color: #5b3ba8; border: 1px solid #ded0fb; padding: 2px 8px; font-size: 11px; }
+
+/* ---------- 定向推荐 ---------- */
+.match-box { margin-top: 16px; padding: 12px 14px; border: 1px dashed var(--line); background: #fcfaf3; }
+.match-list { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.match-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; font-size: 13.5px; }
+.match-why { color: var(--muted); font-size: 12px; flex-basis: 100%; }

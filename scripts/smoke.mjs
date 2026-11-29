@@ -185,6 +185,18 @@ check('分享落地页可打开', landing.status === 200 && landing.text.include
 const pub = await A.call('POST', '/api/share/publish', { refType: 'task', refId: tid })
 check('无发帖令牌时要求授权（needAuth）', pub.status === 200 && pub.json?.data?.needAuth === true, JSON.stringify(pub.json?.data ?? {}))
 
+/* ---------- 定向推荐 ---------- */
+await B.call('PATCH', '/api/me', { skills: ['摄影', '向导'], area: '浙江松阳' })
+const mt = await A.call('POST', '/api/tasks', {
+  title: '找人拍一组清晨菜市场的照片', description: '早上六点菜市场，出十张，要会拍照。',
+  rewardGrains: '30', skills: ['摄影'], area: '浙江松阳', kind: 'task',
+})
+const mtId = mt.json?.data?.id
+const mm = await A.call('GET', `/api/tasks/${mtId}/matches`)
+const mmList = mm.json?.data ?? []
+check('发布任务能算出定向推荐', mmList.some((c) => String(c.reason).includes('摄影')), JSON.stringify(mmList))
+check('推荐里不含发布者本人', !mmList.some((c) => c.handle === 'alice'))
+
 /* ---------- 智能体接口 ---------- */
 const badKey = await fetch(BASE + '/api/agent/me?handle=x', { headers: { 'x-agent-key': 'wrong' } })
 check('agent key 错误被拒（401）', badKey.status === 401)

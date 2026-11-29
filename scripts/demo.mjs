@@ -45,6 +45,18 @@ const bob = await login('bob')
 const carol = await login('carol')
 console.log('账户就绪：alice / bob / carol')
 
+// 个人资料：定向推荐靠技能 / 地点 / 完成记录打分
+const profiles = {
+  alice: { bio: '在松阳做红糖、看老屋', area: '浙江松阳', skills: ['文案', '摄影', '做饭'] },
+  bob: { bio: '本地摄影师，山路熟', area: '浙江松阳', skills: ['摄影', '向导', '开车'] },
+  carol: { bio: '在大理带市集、编竹篮', area: '云南大理', skills: ['向导', '竹编', '带孩子'] },
+}
+for (const [h, prof] of Object.entries(profiles)) {
+  const c = h === 'alice' ? alice : h === 'bob' ? bob : carol
+  await c.call('PATCH', '/api/me', prof)
+}
+console.log('个人资料已补：技能 / 地点 / 简介')
+
 // 收款应用（模拟环境不校验真伪；真实环境要填自己的 appId + RICE_PAYMENT_KEY）
 for (const [c, h] of [[alice, 'alice'], [bob, 'bob']]) {
   await c.call('POST', '/api/me/payee', {
