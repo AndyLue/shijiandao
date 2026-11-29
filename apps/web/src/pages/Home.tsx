@@ -75,7 +75,7 @@ export default function Home() {
         <div className="grid-2">
           {rights.slice(0, 4).map((r) => (
             <article key={r.id} className="right-card">
-              <div className="row between"><span className="tag">{r.type === 'stay' ? '住宿' : r.type === 'meal' ? '餐食' : r.type === 'skill' ? '技能' : '其他'}</span><Money value={r.priceGrains} /></div>
+              <div className="row between"><span className="tag">{({ stay: '住宿', meal: '餐食', skill: '技能', goods: '物品', other: '其他' } as Record<string, string>)[r.type] ?? '其他'}</span><Money value={r.priceGrains} /></div>
               <h3>{r.title}</h3>
               <p className="muted small">{r.usageNote || '—'}</p>
             </article>
