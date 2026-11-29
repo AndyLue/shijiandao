@@ -1,0 +1,14 @@
+{
+  "name": "shijiandao",
+  "private": true,
+  "packageManager": "pnpm@9.15.4",
+  "scripts": {
+    "dev": "pnpm --parallel -r --if-present dev",
+    "dev:api": "pnpm --filter @sj/api dev",
+    "dev:web": "pnpm --filter @sj/web dev",
+    "start": "pnpm --filter @sj/api start",
+    "build": "pnpm --filter @sj/web build",
+    "seed": "pnpm --filter @sj/api seed",
+    "smoke": "node scripts/smoke.mjs"
+  }
+}

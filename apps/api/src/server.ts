@@ -1,0 +1,204 @@
+import Fastify from 'fastify'
+import { createReadStream, existsSync, statSync } from 'node:fs'
+import { extname, join, normalize } from 'node:path'
+import { config } from './config.ts'
+import { db } from './db.ts'
+import { startJobs } from './jobs.ts'
+import { mockSettle, RiceError } from './rice.ts'
+import { authRoutes } from './routes/auth.ts'
+import { taskRoutes } from './routes/tasks.ts'
+import { rightsRoutes } from './routes/rights.ts'
+import { walletRoutes } from './routes/wallet.ts'
+import { adminRoutes } from './routes/admin.ts'
+import { shareRoutes } from './routes/share.ts'
+import { uploadRoutes } from './routes/uploads.ts'
+import { buildShareText, TASK_STATUS } from './shared.ts'
+
+const app = Fastify({
+  logger: {
+    level: config.nodeEnv === 'production' ? 'info' : 'warn',
+    redact: ['req.headers.authorization', 'req.headers.cookie', 'res.headers["set-cookie"]'],
+  },
+  trustProxy: true,
+})
+
+const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string))
+
+const PAGE = (title: string, body: string) => `<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>${esc(title)}</title>
+<style>
+ :root{--paper:#f5f0e6;--ink:#1b2b26;--brass:#b08a4f;--seal:#9c3d30;--line:#d9cdb4}
+ *{box-sizing:border-box}
+ body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.7 -apple-system,"PingFang SC",serif;
+   display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px}
+ .card{background:#fffdf7;border:1px solid var(--line);max-width:440px;width:100%;padding:30px 26px;box-shadow:0 18px 40px -32px rgba(27,43,38,.5)}
+ .tag{display:inline-block;font-size:11px;letter-spacing:.18em;color:var(--brass);border:1px solid var(--brass);padding:2px 8px;margin-bottom:14px}
+ h1{font-size:22px;margin:0 0 8px}
+ .amount{font-family:ui-monospace,Menlo,monospace;font-size:38px;margin:16px 0 4px}
+ .muted{color:#6c7a72;font-size:13px}
+ button{width:100%;margin-top:18px;padding:14px;border:0;background:#1b2b26;color:#f5f0e6;font-size:16px;letter-spacing:.06em;cursor:pointer}
+ a{color:#1b2b26}
+</style></head><body><div class="card">${body}</div></body></html>`
+
+app.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body, done) => {
+  const raw = typeof body === 'string' ? body.trim() : ''
+  if (!raw) return done(null, {})
+  try { done(null, JSON.parse(raw)) } catch (e) { done(e as Error, undefined) }
+})
+
+app.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string' }, (_req, body, done) => {
+  done(null, Object.fromEntries(new URLSearchParams(String(body ?? ''))))
+})
+
+app.setErrorHandler((err, req, reply) => {
+  req.log.error({ msg: err?.message, code: (err as any)?.code }, 'request failed')
+  if (reply.sent) return
+  const status = (err as any)?.statusCode ?? (err instanceof RiceError ? 502 : 500)
+  reply.code(status).send({
+    ok: false,
+    error: {
+      code: (err as any)?.code ?? 'INTERNAL_ERROR',
+      message: status >= 500 ? '服务暂时不可用，请稍后重试' : err.message,
+    },
+  })
+})
+
+app.get('/healthz', async () => ({
+  ok: true,
+  data: {
+    up: true, riceMock: config.rice.mock,
+    xjdaoReady: Boolean(config.xjdao.clientId),
+    trustField: config.xjdao.trustField || null,
+    appOrigin: config.appOrigin,
+    time: new Date().toISOString(),
+  },
+}))
+
+await app.register(authRoutes)
+await app.register(taskRoutes)
+await app.register(rightsRoutes)
+await app.register(walletRoutes)
+await app.register(adminRoutes)
+await app.register(shareRoutes)
+await app.register(uploadRoutes)
+
+/* ---------- mock 收银台 ---------- */
+app.get('/mock-checkout/:id', async (req, reply) => {
+  const { id } = req.params as { id: string }
+  const row = db.prepare('SELECT * FROM mock_payments WHERE id = ?').get(id) as any
+  if (!row) return reply.code(404).type('text/html').send(PAGE('找不到订单', '<h1>找不到这笔支付单</h1>'))
+  if (row.status === 'succeeded') {
+    return reply.type('text/html').send(PAGE('已支付', `
+      <span class="tag">模拟收银台</span><h1>这笔已经付过了</h1>
+      <p class="muted">${esc(row.amount)} 稻米 · 交易 ${esc(row.transaction_id ?? '')}</p>
+      <form method="post" action="/mock-checkout/${esc(id)}/back"><button>返回时鉴</button></form>`))
+  }
+  if (row.expires_at <= new Date().toISOString()) {
+    return reply.type('text/html').send(PAGE('已过期', '<span class="tag">模拟收银台</span><h1>订单已过期</h1><p class="muted">请回时鉴重新发起。</p>'))
+  }
+  return reply.type('text/html').send(PAGE('确认付款', `
+    <span class="tag">模拟收银台 · 无凭证模式</span>
+    <h1>确认把稻米存入时鉴</h1>
+    <p class="muted">这是本地假收银台。配置 RICE_PAYMENT_KEY 后会跳到 xjdao.net 的真实 Rice 收银台。</p>
+    <div class="amount">${esc(row.amount)} <span style="font-size:15px">稻米</span></div>
+    <form method="post" action="/mock-checkout/${esc(id)}/pay"><button>确认付款（模拟）</button></form>`))
+})
+
+app.post('/mock-checkout/:id/pay', async (req, reply) => {
+  const { id } = req.params as { id: string }
+  try { mockSettle(id) } catch (e: any) {
+    return reply.code(422).type('text/html').send(PAGE('付款失败', `<h1>付款失败</h1><p class="muted">${esc(e.message)}</p>`))
+  }
+  const back = new URL(config.rice.returnUrl)
+  back.searchParams.set('rice_order_id', id)
+  return reply.code(303).header('location', back.href).send()
+})
+app.post('/mock-checkout/:id/back', async (req, reply) => {
+  const back = new URL(config.rice.returnUrl)
+  back.searchParams.set('rice_order_id', (req.params as any).id)
+  return reply.code(303).header('location', back.href).send()
+})
+
+/* ---------- 分享落地页 ---------- */
+app.get('/share/:type/:id', async (req, reply) => {
+  const { type, id } = req.params as { type: string; id: string }
+  let title = '', summary = '', amount = '', target = `${config.appOrigin}/`
+  if (type === 'task') {
+    const t = db.prepare('SELECT * FROM tasks WHERE id = ?').get(id) as any
+    if (!t) return reply.code(404).type('text/html').send(PAGE('找不到', '<h1>页面不存在</h1>'))
+    title = t.title
+    summary = `${TASK_STATUS[t.status as keyof typeof TASK_STATUS] ?? t.status} · ${String(t.description).slice(0, 60)}`
+    amount = t.reward_grains
+    target = `${config.appOrigin}/tasks/${t.id}`
+  } else if (type === 'right') {
+    const r = db.prepare('SELECT * FROM rights WHERE id = ?').get(id) as any
+    if (!r) return reply.code(404).type('text/html').send(PAGE('找不到', '<h1>页面不存在</h1>'))
+    title = r.title
+    summary = String(r.usage_note ?? '')
+    amount = r.price_grains
+    target = `${config.appOrigin}/rights`
+  } else {
+    return reply.code(404).type('text/html').send(PAGE('找不到', '<h1>页面不存在</h1>'))
+  }
+  const text = buildShareText({ title, summary, url: target })
+  return reply.type('text/html').send(`<!doctype html><html lang="zh-CN"><head>
+<meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>${esc(title)} · 时鉴</title>
+<meta property="og:title" content="${esc(title)}"/>
+<meta property="og:description" content="${esc(summary)}"/>
+<meta property="og:url" content="${esc(target)}"/>
+<meta name="description" content="${esc(text)}"/>
+<style>
+ body{margin:0;background:#f5f0e6;color:#1b2b26;font:16px/1.7 -apple-system,"PingFang SC",serif;
+  display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px}
+ .card{max-width:420px;width:100%;background:#fffdf7;border:1px solid #d9cdb4;padding:26px}
+ h1{font-size:22px;margin:8px 0}
+ .amount{font-family:ui-monospace,Menlo,monospace;font-size:34px;margin:14px 0}
+ a.btn{display:block;text-align:center;padding:14px;background:#1b2b26;color:#f5f0e6;text-decoration:none;margin-top:16px}
+</style></head><body><div class="card">
+<span style="font-size:11px;letter-spacing:.18em;color:#b08a4f">时鉴 DAO</span>
+<h1>${esc(title)}</h1>
+<p style="color:#6c7a72;font-size:14px;margin:0">${esc(summary)}</p>
+<div class="amount">${esc(amount)} <span style="font-size:14px">稻米</span></div>
+<a class="btn" href="${esc(target)}">打开时鉴</a>
+</div></body></html>`)
+})
+
+/* ---------- 静态 ---------- */
+const uploadsDir = new URL('../data/uploads/', import.meta.url).pathname
+const distDir = new URL('../../web/dist/', import.meta.url).pathname
+const MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png',
+  '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif',
+  '.ico': 'image/x-icon', '.json': 'application/json', '.woff2': 'font/woff2',
+}
+
+app.get('/uploads/*', async (req, reply) => {
+  const p = decodeURIComponent((req.url ?? '').split('?')[0]).replace(/^\/uploads\//, '')
+  const file = join(uploadsDir, normalize(p).replace(/^(\.\.[/\\])+/, ''))
+  if (!existsSync(file)) return reply.code(404).send('not found')
+  reply.type(MIME[extname(file)] ?? 'application/octet-stream')
+  return reply.send(createReadStream(file))
+})
+
+app.get('/*', async (req, reply) => {
+  if (!existsSync(distDir)) {
+    return reply.code(404).type('text/html').send(PAGE('时鉴', '<h1>前端还没构建</h1><p class="muted">开发时请访问 vite 地址，或执行 pnpm build。</p>'))
+  }
+  const urlPath = decodeURIComponent((req.url ?? '/').split('?')[0])
+  const safe = normalize(urlPath).replace(/^(\.\.[/\\])+/, '')
+  let file = join(distDir, safe)
+  if (!existsSync(file) || statSync(file).isDirectory()) file = join(distDir, 'index.html')
+  reply.type(MIME[extname(file)] ?? 'application/octet-stream')
+  if (file.endsWith('index.html')) reply.header('cache-control', 'no-store')
+  return reply.send(createReadStream(file))
+})
+
+startJobs((m) => app.log.info(m))
+
+await app.listen({ port: config.port, host: '0.0.0.0' })
+app.log.warn(`时鉴 API 已启动 http://localhost:${config.port} | riceMock=${config.rice.mock} xjdaoReady=${Boolean(config.xjdao.clientId)}`)

@@ -1,0 +1,54 @@
+const env = process.env
+const str = (v: string | undefined, d = '') => (v ?? d).trim()
+const int = (v: string | undefined, d: number) => (v && /^\d+$/.test(v) ? Number(v) : d)
+
+export const config = {
+  nodeEnv: str(env.NODE_ENV, 'development'),
+  port: int(env.PORT, 8787),
+  appOrigin: str(env.APP_ORIGIN, 'http://localhost:5173').replace(/\/+$/, ''),
+  sessionSecret: str(env.SESSION_SECRET, 'dev-only-secret'),
+  devLogin: env.DEV_LOGIN === '1',
+  devAdminHandle: str(env.DEV_ADMIN_HANDLE, 'admin'),
+  cookieName: 'sj_sid',
+  dataDir: new URL('../data/', import.meta.url).pathname,
+
+  xjdao: {
+    frontendUrl: str(env.XJDAO_FRONTEND_URL, 'https://www.semi.im'),
+    issuer: str(env.XJDAO_ISSUER, 'https://api.semi.im'),
+    clientId: str(env.XJDAO_CLIENT_ID),
+    clientSecret: str(env.XJDAO_CLIENT_SECRET),
+    redirectUri: str(env.XJDAO_REDIRECT_URI, 'http://localhost:5173/auth/xjdao/callback'),
+    /** 信任分返回字段；留空 = 平台未开放，展示为"未开放" */
+    trustField: str(env.XJDAO_TRUST_FIELD),
+  },
+
+  rice: {
+    mock: env.RICE_MOCK === '1' || !str(env.RICE_PAYMENT_KEY),
+    apiBaseUrl: str(env.RICE_API_BASE_URL, 'https://xjdao.net'),
+    checkoutOrigin: str(env.RICE_CHECKOUT_ORIGIN, 'https://xjdao.net'),
+    paymentKey: str(env.RICE_PAYMENT_KEY),
+    pointId: str(env.RICE_POINT_ID),
+    payeeAccountId: str(env.RICE_PAYEE_ACCOUNT_ID),
+    returnUrl: str(env.MERCHANT_RETURN_URL, 'http://localhost:5173/rice/return'),
+    orderTtlMs: 30 * 60 * 1000,
+  },
+
+  composeUrl: str(env.XJDAO_COMPOSE_URL, 'https://xjdao.net/compose'),
+
+  rules: {
+    witnessWindowMs: 48 * 3600 * 1000,   // 发布者见证窗口
+    redemptionWindowMs: 7 * 24 * 3600 * 1000, // 权益核销窗口
+    maxRejects: 2,
+    seedSingleLimit: 500,                 // 单次发放上限
+    seedDailyLimit: 2000,                 // 单账户每日上限
+  },
+} as const
+
+if (config.nodeEnv === 'production') {
+  if (config.devLogin) throw new Error('生产环境必须关闭 DEV_LOGIN')
+  if (config.rice.mock) throw new Error('生产环境必须配置 RICE_PAYMENT_KEY 并关闭 RICE_MOCK')
+  if (config.sessionSecret === 'dev-only-secret') throw new Error('生产环境必须设置 SESSION_SECRET')
+  if (!config.appOrigin.startsWith('https://')) throw new Error('生产环境 APP_ORIGIN 必须是 HTTPS')
+}
+
+export const xjdaoReady = Boolean(config.xjdao.clientId && config.xjdao.clientSecret)

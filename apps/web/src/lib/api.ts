@@ -1,0 +1,87 @@
+export class ApiError extends Error {
+  code: string
+  status: number
+  constructor(code: string, message: string, status = 0) {
+    super(message); this.code = code; this.status = status
+  }
+}
+
+async function parse(res: Response) {
+  const text = await res.text()
+  let body: any = null
+  try { body = text ? JSON.parse(text) : null } catch { body = { raw: text } }
+  if (!res.ok || body?.ok === false) {
+    const err = body?.error ?? {}
+    throw new ApiError(err.code ?? `HTTP_${res.status}`, err.message ?? '请求失败', res.status)
+  }
+  return body?.data
+}
+
+export const api = {
+  get: <T,>(p: string) => fetch(p, { credentials: 'include' }).then(parse) as Promise<T>,
+  post: <T,>(p: string, body?: any) => fetch(p, {
+    method: 'POST', credentials: 'include',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body ?? {}),
+  }).then(parse) as Promise<T>,
+  patch: <T,>(p: string, body?: any) => fetch(p, {
+    method: 'PATCH', credentials: 'include',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body ?? {}),
+  }).then(parse) as Promise<T>,
+}
+
+export interface AppConfig {
+  appOrigin: string; devLogin: boolean; riceMock: boolean; xjdaoReady: boolean
+  composeUrl: string; trustAvailable: boolean
+  rules: { witnessWindowMs: number; redemptionWindowMs: number; maxRejects: number; seedSingleLimit: number; seedDailyLimit: number }
+}
+
+export interface User {
+  id: string; handle: string | null; nickname: string; bio: string
+  skills: string[]; slots: string[]; area: string
+  trustScore: string | null; trustLevel: string | null; badge: string | null
+  isAdmin: boolean; onboarded: boolean
+}
+
+export interface Task {
+  id: string; title: string; description: string; skills: string[]
+  startAt: string | null; endAt: string | null; area: string | null; address: string | null
+  rewardGrains: string; status: 'open'|'in_progress'|'submitted'|'completed'|'cancelled'|'disputed'
+  rejectCount: number; createdAt: string; submittedAt: string | null; witnessDeadline: string | null
+  finishedAt: string | null
+  publisher: { id: string; nickname: string; handle: string; trustScore: string | null; badge?: string | null }
+  worker: null | { id: string; nickname: string; handle: string; trustScore: string | null }
+  escrowStatus: string | null
+  applicationCount: number
+  myApplication: { id: string; status: string } | null
+  canApply: boolean
+  isPublisher: boolean
+  isWorker: boolean
+  applications?: {
+    id: string; status: string; message: string; createdAt: string
+    user: { id: string; nickname: string; handle: string; trustScore: string | null; skills: string[]; skillHit: number }
+  }[]
+  latestSubmission: null | { id: string; note: string; photos: string[]; photoHash: string; seq: number; createdAt: string }
+  matchScore?: number
+}
+
+export interface Right {
+  id: string; title: string; type: string; priceGrains: string
+  validUntil: string | null; usageNote: string | null; location: string | null
+  status: string; createdAt: string
+  provider: { id: string; nickname: string; handle: string; trustScore: string | null }
+}
+
+export interface Redemption {
+  id: string; code: string; status: 'paid'|'redeemed'|'rejected'
+  payGrains: string; title: string; createdAt: string; expiresAt: string
+  redeemedAt: string | null; usageNote: string | null; location: string | null
+  counterpart: { nickname: string; handle: string }
+}
+
+export interface WalletData {
+  available: string; frozen: string
+  monthly: { income: string; spend: string; month: string }
+  entries: { id: string; kind: string; label: string; available: string; frozen: string; memo: string | null; at: string; refType: string | null; refId: string | null }[]
+}
