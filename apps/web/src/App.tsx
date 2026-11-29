@@ -1,5 +1,4 @@
-import { NavLink, Outlet, Route, Routes, Link, useLocation } from 'react-router-dom'
-import Home from './pages/Home.tsx'
+import { Link, NavLink, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom'
 import Chat from './pages/Chat.tsx'
 import Tasks from './pages/Tasks.tsx'
 import TaskDetail from './pages/TaskDetail.tsx'
@@ -8,73 +7,88 @@ import Me from './pages/Me.tsx'
 import Login from './pages/Login.tsx'
 import { useAuth } from './lib/auth.tsx'
 
-function Seal() {
+function Mark() {
   return (
-    <span className="seal" aria-hidden="true">
-      <svg width="24" height="24" viewBox="0 0 24 24">
-        <circle cx="12" cy="12" r="10.5" fill="none" stroke="currentColor" strokeWidth="1.1" />
-        <path d="M12 5.5v13M7.6 8.4h8.8M7.6 12h8.8M7.6 15.6h8.8" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" />
-      </svg>
-    </span>
+    <svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true">
+      <circle cx="16" cy="16" r="10.5" />
+      <ellipse cx="16" cy="16" rx="15" ry="4.5" />
+      <circle cx="30" cy="16" r="1.1" fill="currentColor" stroke="none" />
+    </svg>
   )
 }
 
-function TopBar() {
+function Top() {
   const { user, loading, logout } = useAuth()
-  const loc = useLocation()
-  const next = encodeURIComponent(loc.pathname + loc.search)
   return (
-    <header className="topbar">
-      <div className="wrap topbar-inner">
-        <Link to="/" className="brand"><Seal /><span><strong>时鉴</strong><em>DAO</em></span></Link>
-        <nav className="nav">
-          <NavLink to="/chat">AI 助手</NavLink>
-          <NavLink to="/tasks">推荐</NavLink>
-          <NavLink to="/chain">实践链</NavLink>
-          <NavLink to="/me">我的</NavLink>
-        </nav>
-        <div className="topbar-right">
-          {loading ? <span className="muted small">…</span> : user ? (
-            <>
-              <span className="who">{user.nickname}</span>
-              <button className="linkbtn" onClick={() => void logout()}>退出</button>
-            </>
-          ) : <Link className="btn btn-sm" to={`/login?next=${next}`}>登录</Link>}
-        </div>
+    <header className="sj-top">
+      <Link to="/chat" className="sj-brand" aria-label="时鉴 DAO">
+        <Mark />
+        <span><b>时鉴</b><em>DAO</em></span>
+      </Link>
+      <div className="sj-top-right">
+        <span className="sj-coords">DALI / 25.61°N 100.27°E</span>
+        {loading ? <span>…</span> : user ? (
+          <>
+            <span className="sj-user">
+              <Link to="/me"><b>{user.nickname}</b></Link>
+              <button type="button" className="sj-quiet" onClick={() => void logout()}>退出</button>
+            </span>
+            <Link className="sj-pill" to="/me">大理 · 在线</Link>
+          </>
+        ) : <Link className="sj-btn ghost" to="/login">登录</Link>}
       </div>
     </header>
   )
 }
 
-function TabBar() {
+function TabIcon({ name }: { name: 'ai' | 'rec' | 'chain' | 'me' }) {
+  const paths = {
+    ai: <path d="M12 3l1.7 5.6L19.5 10l-5.8 1.4L12 17l-1.7-5.6L4.5 10l5.8-1.4z" />,
+    rec: <><path d="M5 19v-7M12 19V6M19 19v-5" /></>,
+    chain: <><path d="M9.6 14.4l4.8-4.8" /><path d="M7.8 16.2a3.9 3.9 0 010-5.5l1.5-1.5" /><path d="M16.2 7.8a3.9 3.9 0 010 5.5l-1.5 1.5" /></>,
+    me: <><circle cx="12" cy="8" r="3.3" /><path d="M5.6 19c.8-3.1 3.3-4.9 6.4-4.9s5.6 1.8 6.4 4.9" /></>,
+  }
   return (
-    <nav className="tabbar">
-      <NavLink to="/chat"><span>AI助手</span></NavLink>
-      <NavLink to="/tasks"><span>推荐</span></NavLink>
-      <NavLink to="/chain"><span>实践链</span></NavLink>
-      <NavLink to="/me"><span>我的</span></NavLink>
+    <span className="sj-tab-ico" aria-hidden="true">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+        {paths[name]}
+      </svg>
+    </span>
+  )
+}
+
+function Dock() {
+  const item = (to: string, label: string, icon: 'ai' | 'rec' | 'chain' | 'me') => (
+    <NavLink to={to} className={({ isActive }) => (isActive ? 'active' : '')}>
+      <TabIcon name={icon} />
+      <span>{label}</span>
+    </NavLink>
+  )
+  return (
+    <nav className="sj-dock" aria-label="主导航">
+      {item('/chat', 'AI', 'ai')}
+      {item('/tasks', '推荐', 'rec')}
+      {item('/chain', '实践链', 'chain')}
+      {item('/me', '我的', 'me')}
     </nav>
   )
 }
 
+function OnboardingRedirect() {
+  const loc = useLocation()
+  const next = new URLSearchParams(loc.search).get('next')
+  const to = next && next.startsWith('/') && !next.startsWith('//') ? next : '/me'
+  return <Navigate to={to} replace />
+}
+
 function Layout() {
+  const loc = useLocation()
+  const bare = loc.pathname === '/login'
   return (
-    <div className="shell">
-      <TopBar />
-      <main className="main"><Outlet /></main>
-      <footer className="footer">
-        <div className="wrap footer-inner">
-          <div>
-            <div className="foot-brand">时鉴 DAO</div>
-            <p className="muted small">用时间去见证，用互鉴建立信任，用平权保证每个人都有机会。</p>
-          </div>
-          <div className="foot-links">
-            <a href="https://xjdao.net" target="_blank" rel="noreferrer">乡建 DAO</a>
-            <Link to="/me">稻米规则</Link>
-          </div>
-        </div>
-      </footer>
-      <TabBar />
+    <div className="sj-shell">
+      <Top />
+      <main className={`sj-main${bare ? ' bare' : ''}`}><Outlet /></main>
+      {!bare && <Dock />}
     </div>
   )
 }
@@ -83,14 +97,16 @@ export default function App() {
   return (
     <Routes>
       <Route element={<Layout />}>
-        <Route index element={<Home />} />
+        <Route index element={<Navigate to="/chat" replace />} />
+        <Route path="home" element={<Navigate to="/chat" replace />} />
         <Route path="tasks" element={<Tasks />} />
         <Route path="tasks/:id" element={<TaskDetail />} />
         <Route path="chain" element={<Chain />} />
         <Route path="chat" element={<Chat />} />
         <Route path="me" element={<Me />} />
         <Route path="login" element={<Login />} />
-        <Route path="*" element={<div className="wrap page"><h1>走错了</h1><p><Link to="/">回首页</Link></p></div>} />
+        <Route path="onboarding" element={<OnboardingRedirect />} />
+        <Route path="*" element={<div className="sj-page"><div className="sj-empty-block"><h1>走错了</h1><p><Link to="/chat">回 AI</Link></p></div></div>} />
       </Route>
     </Routes>
   )

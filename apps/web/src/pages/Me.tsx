@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, type Order, type Task, type User } from '../lib/api.ts'
 import { useAuth } from '../lib/auth.tsx'
@@ -13,10 +13,16 @@ const STATUS: Record<string, string> = {
   awaiting_payment: '待付款', completed: '已完成', cancelled: '已取消', sold_out: '售罄',
 }
 
+const ACTIVE = ['open', 'in_progress', 'submitted', 'awaiting_payment']
+
 type Payment = { id: string; kind: string; amount: string; status: string; resultId: string | null; createdAt: string; paidAt: string | null }
 
+const pad = (n: number) => String(n).padStart(2, '0')
+const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+const md = (s: string) => { const d = new Date(s); return `${pad(d.getMonth() + 1)}.${pad(d.getDate())}` }
+
 export default function Me() {
-  const { user, loading, refresh } = useAuth()
+  const { user, loading, refresh, logout } = useAuth()
   const [records, setRecords] = useState<RecordItem[]>([])
   const [payments, setPayments] = useState<Payment[]>([])
   const [published, setPublished] = useState<Task[]>([])
@@ -38,12 +44,61 @@ export default function Me() {
     if (user?.isAdmin) api.get<any>('/api/admin/stats').then(setStats).catch(() => {})
   }, [user])
 
-  if (!loading && !user) {
-    return <div className="wrap page narrow"><h1>我的</h1><p className="muted">登录后管理资料与实践链。</p><Link className="btn" to="/login?next=/me">去登录</Link></div>
-  }
-  if (!user) return <div className="wrap page"><p className="muted">…</p></div>
+  const earned = useMemo(
+    () => records.filter((r) => r.role === 'earned').reduce((n, r) => n + Number(r.amount ?? 0), 0),
+    [records],
+  )
+  const spent = useMemo(
+    () => records.filter((r) => r.role === 'paid').reduce((n, r) => n + Number(r.amount ?? 0), 0),
+    [records],
+  )
+  const deals = records.filter((r) => r.amount).length
 
+  const doneClaims = claimed.filter((t) => t.status === 'completed').length
+  const donePubs = published.filter((t) => t.status === 'completed').length
+  const badges = [
+    { name: '共耕者', on: records.length > 0, need: '完成 1 条实践链' },
+    { name: '同行者', on: doneClaims > 0, need: '完成 1 次接单' },
+    { name: '守护者', on: donePubs > 0, need: '完成 1 次发布' },
+  ]
+  const lit = badges.filter((b) => b.on).length
 
+  const upcoming = useMemo(() => {
+    const seen = new Set<string>()
+    return [...published, ...claimed]
+      .filter((t) => ACTIVE.includes(t.status) && !seen.has(t.id) && seen.add(t.id))
+      .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
+      .slice(0, 3)
+  }, [published, claimed])
+
+  const calendar = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const r of records) {
+      const k = ymd(new Date(r.createdAt))
+      counts.set(k, (counts.get(k) ?? 0) + 1)
+    }
+    const today = new Date(); today.setHours(0, 0, 0, 0)
+    const end = new Date(today); end.setDate(end.getDate() + (6 - end.getDay()))
+    const start = new Date(end); start.setDate(start.getDate() - 20 * 7 + 1)
+    const days: { key: string; count: number }[] = []
+    for (let i = 0; i < 20 * 7; i++) {
+      const d = new Date(start); d.setDate(start.getDate() + i)
+      const k = ymd(d)
+      days.push({ key: k, count: counts.get(k) ?? 0 })
+    }
+    const months: { col: number; label: string }[] = []
+    let lastMonth = -1
+    for (let w = 0; w < 20; w++) {
+      const a = new Date(start); a.setDate(start.getDate() + w * 7)
+      if (a.getMonth() !== lastMonth) {
+        months.push({ col: w, label: `${a.getMonth() + 1}月` })
+        lastMonth = a.getMonth()
+      }
+    }
+    return { days, months, from: start, to: end }
+  }, [records])
+
+  const level = (n: number) => (n >= 4 ? 4 : n)
 
   async function save() {
     setBusy(true)
@@ -53,157 +108,226 @@ export default function Me() {
   const toggle = (s: string) =>
     setForm((f) => ({ ...f, skills: f.skills.includes(s) ? f.skills.filter((x) => x !== s) : [...f.skills, s].slice(0, 8) }))
 
-  const paidCount = payments.filter((p) => p.status === 'paid').length
-  const spent = payments.filter((p) => p.status === 'paid').reduce((n, p) => n + Number(p.amount), 0)
+  if (!loading && !user) {
+    return (
+      <div className="sj-me">
+        <div className="sj-me-head">
+          <div className="sj-avatar">鉴</div>
+          <div>
+            <div className="sj-me-name">还没登录</div>
+            <div className="sj-me-id">登录后看你的实践链、稻米往来和参与日历</div>
+          </div>
+        </div>
+        <p className="sj-me-quote">每一次参与，都算数。</p>
+        <div className="sj-me-grid">
+          <div className="sj-card sj-span-12">
+            <h3>用 xjdao 账号进来</h3>
+            <p className="sj-card-sub">时鉴只保存账号标识与昵称，不动你的稻米。</p>
+            <div style={{ marginTop: 16 }}>
+              <Link className="sj-btn" to="/login?next=/me">去登录</Link>
+            </div>
+          </div>
+        </div>
+      </div>
+    )
+  }
+  if (!user) return <div className="sj-me"><p className="sj-card-sub">…</p></div>
 
   return (
-    <div className="wrap page">
-      <section className="profile">
-        <div className="avatar">{user.nickname.slice(0, 1)}</div>
-        <div className="profile-main">
-          <h1>{user.nickname}</h1>
-          <div className="row gap center wrap">
-            <span className="muted small">@{user.handle ?? '—'}</span>
-            {user.area && <span className="tag tag-area">{user.area}</span>}
-          </div>
-          <p className="muted small">{user.bio || '还没有一句话介绍。'}</p>
-          <div className="task-tags">{user.skills.map((s) => <span key={s} className="tag">{s}</span>)}</div>
-        </div>
-        <button className="btn btn-ghost btn-sm" onClick={() => setEditing((v) => !v)}>{editing ? '取消' : '编辑'}</button>
-      </section>
-
-      {user.isAdmin && stats && (
-        <section className="admin-box">
-          <div className="admin-head">
-            <span className="chip chip-brand">管理员</span>
-            <span className="muted small">只读概况，用于核对数据有没有跑通</span>
-          </div>
-          <div className="admin-grid">
-            {([
-              ['用户', stats.users],
-              ['待接任务', stats.tasks.open],
-              ['进行中', stats.tasks.running],
-              ['已完成', stats.tasks.completed],
-              ['在售商品', stats.goods.onSale],
-              ['成交单', stats.orders],
-              ['链上记录', stats.records],
-              ['待付/已付', `${stats.payments.pending}/${stats.payments.paid}`],
-              ['稻米流水', stats.payments.volume],
-            ] as [string, number | string][]).map(([k, v]) => (
-              <div key={k} className="admin-stat">
-                <b>{v}</b>
-                <span>{k}</span>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {editing && (
-        <section className="write-box">
-          <div className="form">
-            <label className="field"><span>昵称</span><input value={form.nickname} onChange={(e) => setForm({ ...form, nickname: e.target.value })} maxLength={24} /></label>
-            <label className="field"><span>一句话介绍</span><textarea rows={2} value={form.bio} onChange={(e) => setForm({ ...form, bio: e.target.value })} maxLength={120} /></label>
-            <label className="field"><span>活动范围</span><input value={form.area} onChange={(e) => setForm({ ...form, area: e.target.value })} placeholder="浙江松阳" /></label>
-            <div className="field">
-              <span>技能</span>
-              <div className="chips">{SKILLS.map((s) => (
-                <button type="button" key={s} className={`chip-btn ${form.skills.includes(s) ? 'on' : ''}`} onClick={() => toggle(s)}>{s}</button>
-              ))}</div>
-            </div>
-            <button className="btn" onClick={save} disabled={busy}>{busy ? '保存中…' : '保存'}</button>
-          </div>
-        </section>
-      )}
-
-      <section className="stat-row">
-        <div><b>{records.length}</b><span>条实践</span></div>
-        <div><b>{paidCount}</b><span>次付稻米</span></div>
-        <div><b>{spent}</b><span>累计稻米</span></div>
-      </section>
-
-      <section className="section">
-        <header className="section-head"><div><span className="eyebrow">我做过的</span><h2>发布 / 抢单 / 订单</h2></div></header>
-        <div className="grid-3">
-          <div className="mini-col">
-            <h3>我发布的（{published.length}）</h3>
-            {published.length === 0 && <p className="muted small">还没有发布。</p>}
-            {published.slice(0, 5).map((t) => (
-              <Link key={t.id} to={`/tasks/${t.id}`} className="mini-row">
-                <span>{t.title}</span>
-                <span className="muted small">{t.kind === 'goods' ? (t.stock == null ? '不限量' : `余 ${t.remaining}`) : STATUS[t.status]}</span>
-              </Link>
-            ))}
-          </div>
-          <div className="mini-col">
-            <h3>我抢的（{claimed.length}）</h3>
-            {claimed.length === 0 && <p className="muted small">还没抢过任务。</p>}
-            {claimed.slice(0, 5).map((t) => (
-              <Link key={t.id} to={`/tasks/${t.id}`} className="mini-row">
-                <span>{t.title}</span>
-                <span className="muted small">{STATUS[t.status]}</span>
-              </Link>
-            ))}
-          </div>
-          <div className="mini-col">
-            <h3>我买的（{orders.length}）</h3>
-            {orders.length === 0 && <p className="muted small">还没买过东西。</p>}
-            {orders.slice(0, 5).map((o) => (
-              <div key={o.id} className="mini-row">
-                <span>{o.title}</span>
-                <span className="muted small">{o.status === 'paid' ? '已支付' : '待支付'} · {o.amount}</span>
-              </div>
-            ))}
+    <div className="sj-me">
+      <div className="sj-me-head">
+        <div className="sj-avatar">{user.nickname.slice(0, 1)}</div>
+        <div>
+          <div className="sj-me-name">{user.nickname}</div>
+          <div className="sj-me-id">
+            ID {user.handle ? `@${user.handle}` : user.id.slice(0, 8)} <i>/</i> {user.badge ?? '鉴行者'}
+            {user.area ? <> <i>/</i> {user.area}</> : null}
           </div>
         </div>
-      </section>
+        <div className="sj-me-actions">
+          <Link className="sj-btn" to="/tasks?new=1&kind=task">＋ 创建任务</Link>
+          <button className="sj-btn ghost" type="button" onClick={() => setEditing((v) => !v)}>
+            {editing ? '收起' : '编辑资料'}
+          </button>
+        </div>
+      </div>
 
-      <section className="section">
-        <header className="section-head">
-          <div><span className="eyebrow">我的实践链</span><h2>最近记下的</h2></div>
-          <Link className="btn btn-ghost btn-sm" to="/chain?write=1">记一笔</Link>
-        </header>
-        {records.length === 0 && <p className="muted small">还没有记录。</p>}
-        <ul className="list">
-          {records.slice(0, 6).map((r) => (
-            <li key={r.id}>
-              <div className="row between">
-                <div>{r.note.slice(0, 40)}{r.note.length > 40 ? '…' : ''}</div>
-                <span className="muted small">{new Date(r.createdAt).toLocaleDateString('zh-CN')}</span>
+      <p className="sj-me-quote">每一次参与，都算数。</p>
+
+      <div className="sj-me-grid">
+        <div className="sj-card sj-span-3">
+          <h3>我的勋章</h3>
+          <div className="sj-badges">
+            {badges.map((b) => (
+              <div key={b.name} className={`sj-badge${b.on ? ' on' : ''}`} title={b.on ? '已点亮' : b.need}>
+                <div className="sj-seal">{b.name[0]}</div>
+                <span>{b.name}</span>
               </div>
-            </li>
-          ))}
-        </ul>
-      </section>
+            ))}
+          </div>
+          <div className="sj-card-sub" style={{ marginTop: 12 }}>{lit}/3 已点亮 · 按真实记录判定</div>
+        </div>
 
-      <section className="section">
-        <header className="section-head"><div><span className="eyebrow">稻米</span><h2>支付记录</h2></div></header>
-        {payments.length === 0 && <p className="muted small">还没有支付记录。</p>}
-        <ul className="list">
-          {payments.map((p) => (
-            <li key={p.id}>
-              <div className="row between">
-                <div>
-                  <div>{KIND[p.kind] ?? p.kind}</div>
-                  <div className="muted small">{new Date(p.createdAt).toLocaleString('zh-CN')} · {p.status === 'paid' ? '已支付' : p.status === 'pending' ? '待支付' : p.status}</div>
+        <div className="sj-card sj-span-4">
+          <h3>累计稻米</h3>
+          <div className="sj-num sj-big sj-rice">{earned.toLocaleString('zh-CN')}</div>
+          <div className="sj-card-sub">链上累计收到 · 平台不经手、不存余额</div>
+          <div className="sj-mono" style={{ marginTop: 10 }}>累计付出 {spent.toLocaleString('zh-CN')} · 成交 {deals} 笔</div>
+        </div>
+
+        <div className="sj-card sj-span-5">
+          <h3>我的实践</h3>
+          <div className="sj-stats">
+            <div><b>{records.length}</b><span>条链记录</span></div>
+            <div><b>{deals}</b><span>次成交</span></div>
+            <div><b>{orders.length}</b><span>笔购买</span></div>
+          </div>
+          <div className="sj-card-sub" style={{ marginTop: 12 }}>
+            发布 {published.length} · 接单 {claimed.length} · 成交后自动写链
+          </div>
+        </div>
+
+        <div className="sj-card sj-span-8">
+          <div className="sj-card-head">
+            <h3>参与日历</h3>
+            <span className="sj-mono">{md(calendar.from.toISOString())} — {md(calendar.to.toISOString())}</span>
+          </div>
+          <div className="sj-cal-months">
+            {Array.from({ length: 20 }, (_, w) => {
+              const m = calendar.months.find((x) => x.col === w)
+              return <span key={w}>{m?.label ?? ''}</span>
+            })}
+          </div>
+          <div className="sj-cal" role="img" aria-label="参与日历，颜色越亮记录越多">
+            {calendar.days.map((d) => (
+              <i key={d.key} data-l={level(d.count)} title={`${d.key} · ${d.count} 条`} />
+            ))}
+          </div>
+          <div className="sj-cal-legend">
+            少 <i /><i /><i /><i /><i /> 多
+            <span style={{ marginLeft: 'auto' }}>共 {records.length} 条记录</span>
+          </div>
+        </div>
+
+        <div className="sj-card sj-span-4">
+          <div className="sj-card-head"><h3>接下来</h3><Link className="sj-mono" to="/tasks">市场 →</Link></div>
+          {upcoming.length === 0 ? (
+            <p className="sj-empty">还没有进行中的事，<Link to="/tasks?new=1&kind=task">发一个</Link>。</p>
+          ) : (
+            <ul className="sj-list">
+              {upcoming.map((t) => (
+                <li key={t.id}>
+                  <span className="sj-date">{md(t.createdAt)}</span>
+                  <Link className="sj-list-title" to={`/tasks/${t.id}`}>{t.title}</Link>
+                  <span className={`sj-state ${t.status === 'open' ? 'wait' : ''}`}>{STATUS[t.status] ?? t.status}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        {editing && (
+          <div className="sj-card sj-span-12">
+            <h3>编辑资料</h3>
+            <div className="form">
+              <label className="field"><span>昵称</span><input value={form.nickname} onChange={(e) => setForm({ ...form, nickname: e.target.value })} maxLength={24} /></label>
+              <label className="field"><span>一句话介绍</span><textarea rows={2} value={form.bio} onChange={(e) => setForm({ ...form, bio: e.target.value })} maxLength={120} /></label>
+              <label className="field"><span>活动范围</span><input value={form.area} onChange={(e) => setForm({ ...form, area: e.target.value })} placeholder="大理 · 喜洲" /></label>
+              <div className="field">
+                <span>技能</span>
+                <div className="chips">
+                  {SKILLS.map((s) => (
+                    <button type="button" key={s} className={`chip-btn ${form.skills.includes(s) ? 'on' : ''}`} onClick={() => toggle(s)}>{s}</button>
+                  ))}
                 </div>
-                <span className="mono">{p.amount} 稻米</span>
               </div>
-            </li>
-          ))}
-        </ul>
-      </section>
+              <div>
+                <button className="sj-btn" type="button" onClick={save} disabled={busy}>{busy ? '保存中…' : '保存'}</button>
+              </div>
+            </div>
+          </div>
+        )}
 
-      <section className="section">
-        <div className="panel">
-          <span className="eyebrow">规则</span>
-          <ul className="rules">
-            <li>稻米直接从付款人的 Rice 账户付给收款人的收款钱包，平台不经手、不托管、不存余额。</li>
-            <li>要收钱（接任务、卖住宿餐饮）先绑定自己的收款应用；没绑定就没法收款。</li>
-            <li>每笔成交自动写进双方实践链；照片和说明可以补，时间戳与哈希不可改。</li>
-          </ul>
+        <div className="sj-card sj-span-8">
+          <div className="sj-card-head">
+            <h3>最近实践链</h3>
+            <Link className="sj-mono" to="/chain">全部 →</Link>
+          </div>
+          {records.length === 0 ? (
+            <p className="sj-empty">还没有记录，<Link to="/chain?write=1">记一笔</Link>。</p>
+          ) : records.slice(0, 3).map((r) => (
+            <div className="sj-record" key={r.id}>
+              {r.photos?.[0] ? <img src={r.photos[0]} alt="" /> : <div className="sj-ph" />}
+              <div className="sj-record-body">
+                <div className="sj-record-note">{r.note || r.title || '（没有文字）'}</div>
+                <div className="sj-record-meta">
+                  <span>{md(r.createdAt)}</span>
+                  {r.title && <span>{r.title}</span>}
+                  {r.counterparty && <span>与 {r.counterparty}</span>}
+                  {r.amount && (
+                    <span className={`sj-amount ${r.role === 'paid' ? 'out' : 'in'}`}>
+                      {r.role === 'paid' ? '−' : '+'}{r.amount} 稻米
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+          ))}
         </div>
-      </section>
+
+        <div className="sj-card sj-span-4">
+          <h3>稻米往来</h3>
+          <p className="sj-card-sub">只显示已发生的支付，不是余额</p>
+          {payments.length === 0 ? (
+            <p className="sj-empty">还没有支付记录。</p>
+          ) : (
+            <ul className="sj-list">
+              {payments.slice(0, 4).map((p) => (
+                <li key={p.id}>
+                  <span className="sj-date">{md(p.createdAt)}</span>
+                  <span className="sj-list-title">{KIND[p.kind] ?? p.kind}</span>
+                  <span className={`sj-state ${p.status === 'paid' ? 'done' : 'wait'}`}>{p.amount} 稻米</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        {user.isAdmin && stats && (
+          <div className="sj-card sj-span-12">
+            <div className="sj-card-head">
+              <h3>管理员概况</h3>
+              <span className="sj-mono">只读 · 核对数据是否跑通</span>
+            </div>
+            <div className="admin-grid" style={{ marginTop: 14 }}>
+              {([
+                ['用户', stats.users],
+                ['待接任务', stats.tasks.open],
+                ['进行中', stats.tasks.running],
+                ['已完成', stats.tasks.completed],
+                ['在售商品', stats.goods.onSale],
+                ['成交单', stats.orders],
+                ['链上记录', stats.records],
+                ['待付/已付', `${stats.payments.pending}/${stats.payments.paid}`],
+                ['稻米流水', stats.payments.volume],
+              ] as [string, number | string][]).map(([k, v]) => (
+                <div key={k} className="admin-stat">
+                  <b>{v}</b>
+                  <span>{k}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="sj-me-foot">
+        <p className="sj-card-sub" style={{ margin: 0 }}>
+          稻米从付款人的 Rice 账户直接进入收款人的收款钱包，平台不经手、不托管、不存余额。
+          要收款（接任务、卖住宿餐饮）先绑定自己的收款应用。
+        </p>
+        <button type="button" className="sj-quiet" onClick={() => void logout()}>退出登录</button>
+      </div>
     </div>
   )
 }

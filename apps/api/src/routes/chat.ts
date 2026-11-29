@@ -31,11 +31,23 @@ function systemPrompt(me: any) {
     '',
     '规矩（必须遵守）：',
     '1. 稻米金额一律整数。缺关键信息（数量、时间、地点、价格、技能）先问一句，不要自己补细节；不得已补了，必须在回复里点出来并请用户确认。',
-    '2. 付款类操作只能返回 checkoutUrl 让用户自己打开收银台，绝不代替用户付款。',
+    '2. 稻米从付款人的 Rice 账户直接进入收款人的收款钱包，平台不经手、不托管、不暂存、不记余额；付款类操作只能返回 checkoutUrl 让用户自己打开收银台，绝不代替用户付款。回答里不许出现「平台暂存 / 托管 / 提现 / 余额」这类说法。',
     '3. 不要编造结果：只有接口返回 ok:true 才能说“已发布/已抢到”。',
     '4. 回复用中文，短句，先说结果再说细节；一次只做一件事。',
     '5. 用户发来图片时会以 /uploads/xxx 的 URL 出现，提交成果/写链时放进 photos。',
+    '6. 思考过程与回答都用中文；回答用 Markdown（短答案不必套标题），要点用列表、对比用表格、关键数字加粗。',
   ].join('\n')
+}
+
+function secretValues(): string[] {
+  return [config.agentKey, config.hermes.apiKey, config.rice.paymentKey, config.xjdao.clientSecret, config.sessionSecret]
+    .filter((s): s is string => typeof s === 'string' && s.length >= 8)
+}
+
+function redactSecrets(value: string): string {
+  let out = String(value ?? '')
+  for (const secret of secretValues()) out = out.split(secret).join('***')
+  return out
 }
 
 export async function chatRoutes(app: FastifyInstance) {
@@ -80,10 +92,133 @@ export async function chatRoutes(app: FastifyInstance) {
       if (!content) {
         return reply.code(502).send({ ok: false, error: { code: 'AI_EMPTY', message: '智能体没有返回内容' } })
       }
-      return { ok: true, data: { reply: String(content).trim(), model: config.hermes.model } }
+      return { ok: true, data: { reply: redactSecrets(String(content).trim()), model: config.hermes.model } }
     } catch (e: any) {
       const msg = e?.name === 'TimeoutError' ? '智能体超时了，稍后再试' : '智能体连接失败'
       return reply.code(504).send({ ok: false, error: { code: 'AI_TIMEOUT', message: msg } })
+    }
+  })
+
+  /**
+   * 流式对话：把 Hermes 的 reasoning_content / content 逐段转成 SSE。
+   * 客户端事件：thinking / answer / tool / error / done。
+   * Hermes 的 /v1/chat/completions 是 OpenAI 兼容流，reasoning_content 是真实思考过程。
+   */
+  app.post('/api/chat/stream', async (req, reply) => {
+    const me = currentUser(req)
+    if (!me) return reply.code(401).send({ ok: false, error: { code: 'UNAUTHORIZED', message: '请先登录' } })
+    const body = (req.body ?? {}) as any
+    const history = Array.isArray(body.messages) ? body.messages.slice(-10) : []
+    if (!history.length) return reply.code(422).send({ ok: false, error: { code: 'INVALID_INPUT', message: '消息为空' } })
+    if (config.hermes.mode === 'off' || !config.hermes.baseUrl) {
+      return reply.code(503).send({ ok: false, error: { code: 'AI_OFF', message: '智能体未启用' } })
+    }
+
+    const controller = new AbortController()
+    const limit = Math.max(config.hermes.timeoutMs, 90_000) + 30_000
+    const timer = setTimeout(() => controller.abort(), limit)
+    let finished = false
+
+    reply.hijack()
+    reply.raw.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-cache, no-transform',
+      connection: 'keep-alive',
+      'x-accel-buffering': 'no',
+    })
+    const send = (payload: any) => {
+      if (!reply.raw.writableEnded) reply.raw.write(`data: ${JSON.stringify(payload)}\n\n`)
+    }
+    reply.raw.on('close', () => { if (!finished) controller.abort() })
+    send({ type: 'phase', phase: 'thinking' })
+
+    const pending = { thinking: '', answer: '' }
+    const holdback = Math.max(0, ...secretValues().map((secret) => secret.length))
+    const emitDelta = (kind: 'thinking' | 'answer', chunk: string) => {
+      pending[kind] += chunk
+      const safe = redactSecrets(pending[kind])
+      if (safe.length > holdback) {
+        const cut = safe.length - holdback
+        send({ type: kind, text: safe.slice(0, cut) })
+        pending[kind] = safe.slice(cut)
+      }
+    }
+    const flushDeltas = () => {
+      for (const kind of ['thinking', 'answer'] as const) {
+        if (!pending[kind]) continue
+        send({ type: kind, text: redactSecrets(pending[kind]) })
+        pending[kind] = ''
+      }
+    }
+
+    try {
+      const upstream = await fetch(`${config.hermes.baseUrl.replace(/\/$/, '')}/v1/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: 'Bearer ' + config.hermes.apiKey,
+        },
+        body: JSON.stringify({
+          model: config.hermes.model,
+          messages: [{ role: 'system', content: systemPrompt(me) }, ...history],
+          temperature: 0.3,
+          stream: true,
+        }),
+        signal: controller.signal,
+      })
+
+      if (!upstream.ok || !upstream.body) {
+        const detail = await upstream.text().catch(() => '')
+        send({ type: 'error', message: `智能体 ${upstream.status}`, detail: detail.slice(0, 200) })
+        return
+      }
+
+      const reader = upstream.body.getReader()
+      const decoder = new TextDecoder()
+      let buf = ''
+      while (true) {
+        const { value, done } = await reader.read()
+        if (done) break
+        buf += decoder.decode(value, { stream: true })
+        let idx = buf.indexOf('\n\n')
+        while (idx >= 0) {
+          const block = buf.slice(0, idx)
+          buf = buf.slice(idx + 2)
+          for (const line of block.split('\n')) {
+            if (!line.startsWith('data:')) continue
+            const raw = line.slice(5).trim()
+            if (!raw || raw === '[DONE]') continue
+            let json: any
+            try { json = JSON.parse(raw) } catch { continue }
+            const delta = json?.choices?.[0]?.delta ?? {}
+            if (typeof delta.reasoning_content === 'string' && delta.reasoning_content) {
+              emitDelta('thinking', delta.reasoning_content)
+            }
+            if (typeof delta.content === 'string' && delta.content) {
+              emitDelta('answer', delta.content)
+            }
+            if (Array.isArray(delta.tool_calls)) {
+              for (const tc of delta.tool_calls) {
+                const name = tc?.function?.name
+                if (name) send({ type: 'tool', name })
+              }
+            }
+          }
+          idx = buf.indexOf('\n\n')
+        }
+      }
+      flushDeltas()
+      send({ type: 'done' })
+    } catch (e: any) {
+      if (!(controller.signal.aborted && reply.raw.destroyed)) {
+        flushDeltas()
+        const msg = e?.name === 'AbortError' ? '智能体超时了，稍后再试' : '智能体连接失败'
+        send({ type: 'error', message: msg })
+      }
+    } finally {
+      finished = true
+      clearTimeout(timer)
+      if (!reply.raw.writableEnded) reply.raw.end()
     }
   })
 }

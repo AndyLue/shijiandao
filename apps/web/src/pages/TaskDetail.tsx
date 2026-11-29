@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { api, type Task } from '../lib/api.ts'
+import { publishRef, savePending, takePending } from '../lib/publish.ts'
 import { useAuth } from '../lib/auth.tsx'
-import { Money } from '../components/Bits.tsx'
 import { uploadImage } from '../lib/upload.ts'
 import { STATUS_LABEL } from './Tasks.tsx'
 
@@ -18,11 +18,11 @@ export default function TaskDetail() {
   const [rejectReason, setRejectReason] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
   const state = params.get('state')
-  const justShared = params.get('share') === '1'
+  const justShared = params.get('shared') === '1'
+  const publishPending = params.get('publish') === '1'
   const [shareMsg, setShareMsg] = useState('')
-  const [shareText, setShareText] = useState('')
   const [posted, setPosted] = useState<string | null>(null)
-  const [composeUrl, setComposeUrl] = useState('https://xjdao.net/compose')
+  const pendingDone = useRef(false)
   const [matches, setMatches] = useState<{ nickname: string; area: string | null; skills: string[]; completed: number; score: number; reason: string }[]>([])
 
   const load = useCallback(async () => {
@@ -43,13 +43,29 @@ export default function TaskDetail() {
       .catch(() => {})
   }, [t_kind_hint, id])
 
+  // OAuth 授权回来后，用同一个对象自动补发；只跑一次，避免循环。
   useEffect(() => {
-    if (!justShared) return
-    // 文档要求：剪贴板失败时用户还能手动复制，所以文案必须可见
-    api.get<{ text: string; composeUrl: string }>(`/api/share/${t_kind_hint}/${id}/text`)
-      .then((d) => { setShareText(d.text); setComposeUrl(d.composeUrl) })
-      .catch(() => {})
-  }, [justShared, id])
+    if (!publishPending || pendingDone.current) return
+    const p = takePending((x) => (x.refType === 'task' || x.refType === 'goods') && x.refId === String(id))
+    if (!p) return
+    pendingDone.current = true
+    void (async () => {
+      try {
+        const r = await publishRef(p.refType, p.refId, p.returnTo)
+        if (r.posted && r.postUrl) {
+          setPosted(r.postUrl)
+          setShareMsg('已发布到乡建广场。')
+          window.history.replaceState({}, '', `/tasks/${p.refId}`)
+        } else if (r.needAuth) {
+          setShareMsg('授权未完成，请重新点击“发布到乡建广场”。')
+        } else {
+          setShareMsg(r.message || '发布失败，请稍后重试。')
+        }
+      } catch (e: any) {
+        setShareMsg(e.message)
+      }
+    })()
+  }, [publishPending, id])
 
   async function act(fn: () => Promise<any>) {
     setBusy(true); setError('')
@@ -72,28 +88,31 @@ export default function TaskDetail() {
     } catch (e: any) { setError(e.message); setBusy(false) }
   }
 
-  /** 分享到乡建广场：优先走真实发帖（POST /v1/posts），没有发帖权限时回退到复制 + 打开 compose */
+  /** 发布到乡建广场：服务端直接用 xjdao 接口发帖；令牌过期时去授权，回来后自动补发 */
   async function share() {
-    setShareMsg('')
-    const kind = t.kind === 'goods' ? 'goods' : 'task'
-    const win = window.open('', '_blank')
+    if (!task) return
+    const kind = task.kind === 'goods' ? 'goods' : 'task'
+    const returnTo = `/tasks/${task.id}?publish=1`
+    setBusy(true)
+    setShareMsg('正在发布到乡建广场…')
     try {
-      const r = await api.post<any>('/api/share/publish', { refType: kind, refId: t.id })
-      if (r?.posted && r.postUrl) {
-        win?.close()
+      const r = await publishRef(kind, task.id, returnTo)
+      if (r.posted && r.postUrl) {
         setPosted(r.postUrl)
         setShareMsg('已发布到乡建广场。')
         return
       }
-      // 需要授权（或本地开发账号）→ 回退
-      const d = await api.get<{ text: string; composeUrl: string }>(`/api/share/${kind}/${t.id}/text`)
-      setShareText(d.text); setComposeUrl(d.composeUrl)
-      try { await navigator.clipboard.writeText(d.text) } catch { /* ignore */ }
-      if (win) win.location.href = d.composeUrl
-      setShareMsg(r?.message ? `${r.message}。文案已复制，粘贴发布。` : '文案已复制，广场已打开：粘贴 → 发布。')
+      if (r.needAuth && r.authorizeUrl) {
+        savePending(kind, task.id, returnTo)
+        setShareMsg('需要授权发帖权限，正在跳转…')
+        window.location.assign(r.authorizeUrl)
+        return
+      }
+      setShareMsg(r.message || '发布失败，请稍后重试。')
     } catch (e: any) {
-      win?.close()
       setShareMsg(e.message)
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -105,96 +124,146 @@ export default function TaskDetail() {
     } catch (e: any) { setError(e.message); setBusy(false) }
   }
 
-  if (error && !task) return <div className="wrap page"><p className="muted">{error}</p></div>
-  if (!task) return <div className="wrap page"><p className="muted">正在打开…</p></div>
+  if (error && !task) return <div className="sj-page"><div className="sj-empty-block">{error}</div></div>
+  if (!task) return <div className="sj-page"><div className="sj-empty-block">正在打开…</div></div>
   const t = task
   const isGoods = t.kind === 'goods'
+  const tone = t.status === 'completed' ? 'done' : ['awaiting_payment', 'submitted'].includes(t.status) ? 'wait' : ''
 
   return (
-    <div className="wrap page">
-      <nav className="crumb"><Link to="/tasks">{isGoods ? '商品' : '任务'}</Link><span>/</span><span>{t.title}</span></nav>
-      {state === 'paid' && <p className="banner-ok">稻米已付给对方，这笔交易已经记进双方的实践链。</p>}
+    <div className="sj-page">
+      <nav className="crumb">
+        <Link to="/tasks">{isGoods ? '好物' : '任务'}</Link>
+        <span>/</span>
+        <span>{t.title}</span>
+      </nav>
+
+      {state === 'paid' && <div className="sj-banner">稻米已付给对方，这笔交易已经记进双方的实践链。</div>}
       {justShared && (
-        <p className="banner-ok">
-          已生成分享文案，发布页已打开：粘贴 → 发布即可。
-        </p>
+        <div className="sj-banner">已发布到乡建广场，帖子链接在右侧操作卡。</div>
       )}
 
-      <div className="detail-grid">
-        <div>
-          <div className="row between">
-            <span className={`chip ${t.status === 'completed' ? 'chip-ok' : t.status === 'awaiting_payment' ? 'chip-wait' : 'chip-rice'}`}>
-              {t.category ?? STATUS_LABEL[t.status]}
-            </span>
-            <span className="muted small">{new Date(t.createdAt).toLocaleString('zh-CN')}</span>
+      <div className="sj-detail">
+        <div className="sj-detail-main">
+          <div className="sj-entry-head" style={{ marginBottom: 0 }}>
+            <span className={`sj-state ${tone}`}>{t.category ?? STATUS_LABEL[t.status] ?? t.status}</span>
+            <span className="sj-hash">{new Date(t.createdAt).toLocaleString('zh-CN')}</span>
           </div>
-          <h1 className="task-title">{t.title}</h1>
-          <div className="task-tags">
-            {t.skills.map((s) => <span key={s} className="tag">{s}</span>)}
-            {t.area && <span className="tag tag-area">{t.area}</span>}
-          </div>
-          <p className="task-desc-lg">{t.description}</p>
 
-          <dl className="meta-grid">
-            <div><dt>{isGoods ? '售价' : '赏金'}</dt><dd><Money value={t.rewardGrains} /></dd></div>
-            <div><dt>{isGoods ? '提供者' : '发布者'}</dt><dd>{t.publisher.nickname}</dd></div>
-            {isGoods && <div><dt>库存</dt><dd>{t.stock == null ? '不限量' : `${t.remaining ?? 0} / ${t.stock}`}</dd></div>}
-            <div><dt>{isGoods ? '已售' : '接单人'}</dt>
-              <dd>{isGoods ? `${t.soldCount} 份` : (t.worker ? t.worker.nickname : '还没人抢')}</dd></div>
-            <div><dt>收款能力</dt><dd>{t.worker?.payeeReady || t.publisher.payeeReady ? '已绑定收款应用' : '未绑定'}</dd></div>
+          <h1 className="sj-detail-title">{t.title}</h1>
+
+          <div className="sj-choice" style={{ gap: 8 }}>
+            {t.skills.map((s) => <span key={s} className="sj-meta-side" style={{ marginLeft: 0 }}>{s}</span>)}
+            {t.area && <span className="sj-meta-side" style={{ marginLeft: 0 }}>{t.area}</span>}
+          </div>
+
+          <p className="sj-detail-desc">{t.description}</p>
+
+          {t.coverUrl && (
+            <div className="sj-detail-cover">
+              <img src={t.coverUrl} alt="" />
+            </div>
+          )}
+
+          <dl className="sj-meta">
+            <div>
+              <dt>{isGoods ? '售价' : '赏金'}</dt>
+              <dd><span className="sj-price">{t.rewardGrains}<small>稻米</small></span></dd>
+            </div>
+            <div>
+              <dt>{isGoods ? '提供者' : '发布者'}</dt>
+              <dd>{t.publisher.nickname}</dd>
+            </div>
+            {isGoods && (
+              <div>
+                <dt>库存</dt>
+                <dd>{t.stock == null ? '不限量' : `${t.remaining ?? 0} / ${t.stock}`}</dd>
+              </div>
+            )}
+            <div>
+              <dt>{isGoods ? '已售' : '接单人'}</dt>
+              <dd>{isGoods ? `${t.soldCount} 份` : (t.worker ? t.worker.nickname : '还没人抢')}</dd>
+            </div>
+            <div>
+              <dt>收款能力</dt>
+              <dd>{t.worker?.payeeReady || t.publisher.payeeReady ? '已绑定收款应用' : '未绑定'}</dd>
+            </div>
+            {t.area && (
+              <div>
+                <dt>地点</dt>
+                <dd>{t.area}{t.address ? ` · ${t.address}` : ''}</dd>
+              </div>
+            )}
           </dl>
 
           {t.latestSubmission && (
-            <section className="submission">
-              <span className="eyebrow">提交成果（第 {t.latestSubmission.seq} 次）</span>
-              <p>{t.latestSubmission.note}</p>
-              <div className="record-photos">
-                {t.latestSubmission.photos.map((p) => <a key={p} href={p} target="_blank" rel="noreferrer"><img src={p} alt="" /></a>)}
+            <section className="sj-submission">
+              <h3>提交成果（第 {t.latestSubmission.seq} 次）</h3>
+              <p className="sj-entry-note">{t.latestSubmission.note}</p>
+              <div className="sj-entry-photos">
+                {t.latestSubmission.photos.map((p) => (
+                  <a key={p} href={p} target="_blank" rel="noreferrer"><img src={p} alt="" /></a>
+                ))}
               </div>
-              <p className="hash">存证 SHA256 · {t.latestSubmission.hash.slice(0, 32)}…</p>
+              <p className="sj-hash">存证 SHA256 · {t.latestSubmission.hash.slice(0, 32)}…</p>
             </section>
           )}
         </div>
 
-        <aside className="side">
-          <section className="panel">
-            <span className="eyebrow">操作</span>
+        <aside className="sj-detail-side">
+          <section className="sj-action-card">
+            <div className="sj-action-price">
+              <span className="sj-kicker">{isGoods ? '售价' : '赏金'}</span>
+              <div className="sj-price sj-price-lg">{t.rewardGrains}<small>稻米</small></div>
+            </div>
+            <h3>操作</h3>
+
+            {isOwner && t.status === 'open' && (
+              <p className="sj-hint" style={{ marginTop: 0 }}>
+                {isGoods ? '这是你上架的商品，别人可以直接用稻米购买。' : '这是你发布的任务，别人可以直接抢单。'}
+              </p>
+            )}
+
             {!user && (
-              <div className="stack">
-                <p className="muted small">登录后才能抢单或购买。</p>
-                <Link className="btn" to={`/login?next=/tasks/${t.id}`}>去登录</Link>
-              </div>
+              <>
+                <p className="sj-hint" style={{ marginTop: 0 }}>登录后才能抢单或购买。</p>
+                <Link className="sj-btn" to={`/login?next=/tasks/${t.id}`}>去登录</Link>
+              </>
             )}
 
             {t.canClaim && (
-              <div className="stack">
-                <button className="btn" disabled={busy}
+              <>
+                <button className="sj-btn" disabled={busy}
                   onClick={() => act(() => api.post(`/api/tasks/${t.id}/claim`))}>
                   {busy ? '抢单中…' : '抢单 · 我来做'}
                 </button>
-                <p className="hint">先到先得。抢到后你会进入「进行中」，交付成果等发布者见证。</p>
-              </div>
+                <p className="sj-hint">先到先得。抢到后你会进入「进行中」，交付成果等发布者见证。</p>
+              </>
             )}
 
-            {isGoods && t.remaining === 0 && <p className="muted small">已售罄。</p>}
+            {isGoods && t.remaining === 0 && <p className="sj-hint">已售罄。</p>}
+
             {t.canBuy && (
-              <div className="stack">
-                <button className="btn" disabled={busy} onClick={() => checkout(`/api/tasks/${t.id}/buy`)}>
+              <>
+                <button className="sj-btn" disabled={busy} onClick={() => checkout(`/api/tasks/${t.id}/buy`)}>
                   {busy ? '正在打开…' : `用稻米买 · ${t.rewardGrains} 稻米`}
                 </button>
-                <p className="hint">付完即成交，稻米直接进提供者的收款钱包。</p>
-              </div>
+                <p className="sj-hint">付完即成交，稻米直接进提供者的收款钱包。</p>
+              </>
             )}
 
             {t.isWorker && !isGoods && ['in_progress', 'submitted'].includes(t.status) && (
-              <div className="stack">
-                <textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} placeholder="说明你交付了什么" />
-                <div className="row gap wrap">
-                  {photos.map((p) => <img key={p} src={p} className="thumb" alt="" />)}
-                  <button type="button" className="thumb-add" onClick={() => fileRef.current?.click()}>+</button>
+              <div className="sj-form" style={{ marginTop: 10 }}>
+                <label className="sj-field">
+                  <span>交付说明</span>
+                  <textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} placeholder="说明你交付了什么" />
+                </label>
+                <div className="sj-entry-photos">
+                  {photos.map((p) => <img key={p} src={p} alt="" />)}
+                  {photos.length < 9 && <button type="button" className="sj-thumb-add" onClick={() => fileRef.current?.click()}>+</button>}
                   <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={pickFiles} />
                 </div>
-                <button className="btn" disabled={busy || note.trim().length < 10 || photos.length === 0}
+                <button className="sj-btn" disabled={busy || note.trim().length < 10 || photos.length === 0}
                   onClick={() => act(() => api.post(`/api/tasks/${t.id}/submit`, { note, photos }))}>
                   提交成果（{photos.length}/9）
                 </button>
@@ -202,10 +271,13 @@ export default function TaskDetail() {
             )}
 
             {t.isPublisher && t.status === 'submitted' && (
-              <div className="stack">
-                <button className="btn" disabled={busy} onClick={witnessPass}>见证通过，去付稻米</button>
-                <input value={rejectReason} onChange={(e) => setRejectReason(e.target.value)} placeholder="驳回理由（至少 4 字）" />
-                <button className="btn btn-ghost" disabled={busy || rejectReason.trim().length < 4}
+              <div className="sj-form" style={{ marginTop: 10 }}>
+                <button className="sj-btn" disabled={busy} onClick={witnessPass}>见证通过，去付稻米</button>
+                <label className="sj-field">
+                  <span>驳回理由</span>
+                  <input value={rejectReason} onChange={(e) => setRejectReason(e.target.value)} placeholder="至少 4 字" />
+                </label>
+                <button className="sj-btn ghost" disabled={busy || rejectReason.trim().length < 4}
                   onClick={() => act(() => api.post(`/api/tasks/${t.id}/witness`, { decision: 'reject', reason: rejectReason }))}>
                   驳回，让他改
                 </button>
@@ -213,30 +285,36 @@ export default function TaskDetail() {
             )}
 
             {t.isPublisher && t.status === 'awaiting_payment' && (
-              <div className="stack">
-                <p className="muted small">付款单已生成，去收银台付 {t.rewardGrains} 稻米。</p>
-                <button className="btn" disabled={busy} onClick={() => checkout(`/api/tasks/${t.id}/pay`)}>
+              <div className="sj-form" style={{ marginTop: 10 }}>
+                <p className="sj-hint" style={{ margin: 0 }}>付款单已生成，去收银台付 {t.rewardGrains} 稻米。</p>
+                <button className="sj-btn" disabled={busy} onClick={() => checkout(`/api/tasks/${t.id}/pay`)}>
                   {busy ? '正在打开…' : '去收银台付款'}
                 </button>
               </div>
             )}
 
-            {posted ? (
-              <a className="btn btn-ghost" href={posted} target="_blank" rel="noreferrer">查看广场帖子 ↗</a>
-            ) : (
-              <button className="btn btn-ghost" onClick={share}>发布到乡建广场</button>
-            )}
-            {shareMsg && <p className="hint">{shareMsg}</p>}
+            <div style={{ marginTop: 12 }}>
+              {posted ? (
+                <a className="sj-btn ghost" href={posted} target="_blank" rel="noreferrer">查看广场帖子 ↗</a>
+              ) : (
+                <button className="sj-btn ghost" type="button" onClick={share} disabled={busy}>
+                  {busy ? '发布中…' : '发布到乡建广场'}
+                </button>
+              )}
+              {shareMsg && <p className="sj-hint">{shareMsg}</p>}
+            </div>
 
             {isOwner && openTask && matches.length > 0 && (
-              <div className="match-box">
-                <p className="notice-title">可能合适的人（任务仍然公开，谁都能抢）</p>
-                <ul className="match-list">
+              <div className="sj-match">
+                <h4>可能合适的人（任务仍然公开，谁都能抢）</h4>
+                <ul>
                   {matches.map((m) => (
                     <li key={m.nickname}>
                       <b>{m.nickname}</b>
-                      <span className="muted small">{m.area ?? '—'}{m.completed ? ` · 完成过 ${m.completed} 单` : ''}</span>
-                      <span className="match-why">{m.reason}</span>
+                      <span className="sj-hint" style={{ margin: 0 }}>
+                        {m.area ?? '—'}{m.completed ? ` · 完成过 ${m.completed} 单` : ''}
+                      </span>
+                      <em>{m.reason}</em>
                     </li>
                   ))}
                 </ul>
@@ -244,29 +322,13 @@ export default function TaskDetail() {
             )}
 
             {t.isPublisher && t.status === 'open' && (
-              <button className="btn btn-ghost" disabled={busy} onClick={() => act(() => api.post(`/api/tasks/${t.id}/cancel`))}>
+              <button className="sj-btn ghost" disabled={busy} onClick={() => act(() => api.post(`/api/tasks/${t.id}/cancel`))}>
                 {isGoods ? '下架' : '取消任务'}
               </button>
             )}
 
-            {shareText && (
-              <div className="stack">
-                <label className="field">
-                  <span>分享内容（≤300 字，可手动复制）</span>
-                  <textarea rows={4} readOnly value={shareText} onFocus={(e) => e.currentTarget.select()} />
-                </label>
-                <div className="row gap">
-                  <button type="button" className="btn btn-sm" onClick={async () => {
-                    try { await navigator.clipboard.writeText(shareText); setShareMsg('已复制。') }
-                    catch { setShareMsg('请手动全选复制。') }
-                  }}>复制</button>
-                  <a className="btn btn-sm btn-ghost" href={composeUrl} target="_blank" rel="noopener noreferrer">打开乡建发布页</a>
-                </div>
-              </div>
-            )}
-
-            {t.status === 'completed' && <p className="muted small">已完成，双方实践链各多一条记录。</p>}
-            {error && <p className="error">{error}</p>}
+            {t.status === 'completed' && <p className="sj-hint">已完成，双方实践链各多一条记录。</p>}
+            {error && <p className="sj-error">{error}</p>}
           </section>
         </aside>
       </div>

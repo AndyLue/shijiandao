@@ -38,10 +38,10 @@ node scripts/smoke.mjs    # 41 项断言
 
 ### 发布即同步广场
 ```
-发布任务 / 商品（201 响应直接带 share.text + composeUrl）
-→ 前端自动复制文案 → 自动打开乡建 DAO /compose → 粘贴 → 发布
+发布任务 / 商品 → 服务端 POST https://xjdao.net/v1/posts（用户令牌 + Idempotency-Key）
+→ 201 返回 post_url → 前端显示「查看广场帖子」
 ```
-> xjdao 没有"发布文章"接口（只有分享文本 + 打开 compose 页），所以最后一步的粘贴与发布由用户确认。
+> xjdao 提供直接发帖接口；不再打开 `/compose`。令牌只有 900 秒，过期或缺少 `posts:write` 时返回 `needAuth`，前端带 pending 去 OAuth 授权，回跳后自动重试同一对象。
 
 ### 实践链：成交自己长出来
 ```
@@ -71,10 +71,8 @@ POST /v1/payment-intents（收款方凭证）→ 202 checkoutUrl
 
 | 能力 | 用法 |
 | --- | --- |
-| 登录 | OAuth2 + PKCE S256（同意页 `www.semi.im`，API `api.semi.im`） |
-| 收稻米 | `POST /v1/payment-intents` + 查单，按收款方凭证调用 |
 | 登录 | 按 `xjdao-oauth-login.md`：`www→/oauth/authorize`，`xjdao.net/api/oauth/token` + `/api/oauth/userinfo`，scope `identity profile posts:write` |
-| 发帖 | 有 `posts:write` 时 `POST /v1/posts` 直发（幂等键）；没有则回退文案 + `/compose` |
+| 发帖 | 有 `posts:write` 时 `POST /v1/posts` 直发（幂等键）；无/过期 → OAuth 授权后自动重试，不回退 `/compose` |
 
 接口没有：余额查询、用户间转账、webhook、退款、订单列表。
 
@@ -105,14 +103,16 @@ task_events    任务事件
 
 ## 7.5 上线前必填（时签 DAO）
 
-已配：应用 ID `3n3gqjswiz6vt`、积分 ID `3mzxyyt7uxaph`、收款钱包 ID `3n3gqjswh5yvt`、返回地址 `https://117.72.30.72:8899`
+已配：应用 ID `3n3gqjswiz6vt`、积分 ID `3mzxyyt7uxaph`、收款钱包 ID `3n3gqjswh5yvt`、返回地址 `https://117.72.30.72:8899`；登录 client 已向 xjdao 管理员登记（回调同样是裸 origin `https://117.72.30.72:8899`，不带路径）。
 
-还缺两项，见 `.env.production.example`：
+还缺一项，见 `.env.production.example`：
 
 | 变量 | 从哪拿 |
 | --- | --- |
 | `RICE_PAYMENT_KEY` | xjdao 应用卡片 →「查看密钥」→ 复制 |
-| `XJDAO_CLIENT_ID` / `XJDAO_CLIENT_SECRET` | `www.semi.im/oauth/apps` 新建 OAuth 应用（收款应用 ID 不能当登录 client_id，实测 `Unknown client_id`） |
+| `XJDAO_CLIENT_ID` / `XJDAO_CLIENT_SECRET` | 已拿到，只放服务端；Semi 的 client_id 不通用（会报 `Unknown client_id`） |
+
+裸 origin 回调：xjdao 会回 `https://117.72.30.72:8899/?code=…&state=…`，API 根路由会 303 到 `/auth/xjdao/callback`。前面有 nginx 时，别把 `/` 全量交给静态文件，否则 `code/state` 会被吞掉。
 
 ## 8. 部署
 
@@ -126,12 +126,21 @@ APP_ORIGIN=https://your-domain.com
 SESSION_SECRET=<32B random>
 DEV_LOGIN=0
 RICE_MOCK=0
-XJDAO_CLIENT_ID=…  XJDAO_CLIENT_SECRET=…  XJDAO_REDIRECT_URI=https://your-domain.com/auth/xjdao/callback
+XJDAO_CLIENT_ID=…  XJDAO_CLIENT_SECRET=…  XJDAO_REDIRECT_URI=https://your-domain.com
 RICE_PAYMENT_KEY=…  RICE_POINT_ID=…  MERCHANT_RETURN_URL=https://your-domain.com/rice/return
 AGENT_KEY=<AI 写链密钥>
 ```
 
 真实环境：**付款人不能是收款账号本人**；每个要收钱的用户都要先绑定自己的收款应用。
+
+## 8.1 现网部署（117.72.30.72）
+
+- 入口：`http://117.72.30.72/` → 301 `https://117.72.30.72:8899/`（OAuth 回调登记在 8899，登录必须走 HTTPS；证书是签给 IP 的自签证书，浏览器提示继续访问即可）
+- 代码：`/opt/shijiandao`；服务：systemd `shijiandao`，只监听 `127.0.0.1:8898`
+- nginx：`/etc/nginx/sites-available/shijiandao.conf`；证书：`/etc/nginx/ssl/shijiandao/`
+- 环境：`/opt/shijiandao/.env`（600，不进仓库）
+- 更新：本地 `pnpm --filter @sj/web build`，同步 `apps/api/src`、`apps/web/dist`、`packages/shared` 后 `systemctl restart shijiandao`
+- 当前 `HERMES_MODE=off`：AI 网关还没部署到这台机，登录/任务/商品/实践链/支付是真实接口，AI 对话会显示未连接
 
 ## 9. 验收
 

@@ -56,6 +56,7 @@ export interface Task {
   soldCount: number
   remaining: number | null
   status: 'open' | 'in_progress' | 'submitted' | 'awaiting_payment' | 'completed' | 'cancelled'
+  coverUrl?: string | null
   rejectCount: number; createdAt: string; submittedAt: string | null; finishedAt: string | null
   paymentId: string | null
   publisher: { id: string; nickname: string; handle: string; area: string | null; payeeReady: boolean }

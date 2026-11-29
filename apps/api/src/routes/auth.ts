@@ -154,8 +154,8 @@ export async function authRoutes(app: FastifyInstance) {
            expires_at=excluded.expires_at, updated_at=excluded.updated_at`,
       ).run(uid, token.access_token, scope, iso(Date.now() + expiresIn * 1000), nowIso())
 
-      const session = createSession(uid)
-      setSessionCookie(reply, session.token, req)
+      const sessionToken = createSession(uid)
+      setSessionCookie(reply, sessionToken, req)
       const row = db.prepare('SELECT onboarded_at FROM users WHERE id = ?').get(uid) as any
       const next = row?.onboarded_at ? safeRedirect(attempt.redirect_to) : `/onboarding?next=${encodeURIComponent(attempt.redirect_to ?? '/')}`
       return reply.code(303).header('location', next).send()

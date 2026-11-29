@@ -5,6 +5,7 @@ const int = (v: string | undefined, d: number) => (v && /^\d+$/.test(v) ? Number
 export const config = {
   nodeEnv: str(env.NODE_ENV, 'development'),
   port: int(env.PORT, 8787),
+  host: str(env.HOST, '0.0.0.0'),
   appOrigin: str(env.APP_ORIGIN, 'http://localhost:5173').replace(/\/+$/, ''),
   sessionSecret: str(env.SESSION_SECRET, 'dev-only-secret'),
   devLogin: env.DEV_LOGIN === '1',

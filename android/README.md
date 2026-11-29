@@ -1,0 +1,22 @@
+# 时鉴 DAO Android 安装包
+
+包名：`net.xjdao.shijiandao`，版本 1.0.0（versionCode 1），minSdk 23 / targetSdk 33。
+
+## 构建
+
+需要本机 Android SDK（platforms/android-33 + build-tools/33.0.1）、JDK 8+。
+
+```bash
+./build.sh
+```
+
+产物：`build/shijiandao-1.0.0.apk`，已用 `keystore.jks` 签名并 zipalign。
+
+## 说明
+
+- App 是一个全屏 WebView，加载 `https://117.72.30.72:8899/`；登录、任务、商品、实践链、支付都走正式接口。
+- 服务器是签给 IP 的自签证书，APK 通过 `res/raw/shijiandao_cert.crt` 做证书固定（network security config + SSL 指纹校验），不信任其他自签证书。
+- **服务器证书一旦更换，必须替换 `res/raw/shijiandao_cert.crt` 并重新构建**，否则 App 会提示“证书校验失败”。
+- `keystore.jks` / `keystore.pass` 是后续升级的签名凭据，不要提交、不要丢；换签名会导致覆盖安装失败。
+- AI 网关当前未部署到正式服务器，App 内 AI 页会显示“智能体未接入”，其他模块正常。
+- xjdao 登录页用了较新的 JS 语法，需要 **Android System WebView 85+**（现代手机默认满足）。WebView 83 及以下会停在“正在读取授权请求…”，先在应用商店更新 Android System WebView / Chrome；App 本体在 WebView 83 上能正常打开。

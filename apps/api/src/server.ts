@@ -219,10 +219,11 @@ app.get('/uploads/*', async (req, reply) => {
 // root OAuth 兼容：若 xjdao 注册的返回地址是裸域名，回调会落在 /
 app.get('/', async (req, reply) => {
   const q = req.query as any
-  if (q?.code && q?.state) {
+  if (q?.state && (q.code || q.error)) {
     return reply.redirect(`/auth/xjdao/callback?${new URLSearchParams(q as Record<string, string>)}`)
   }
   if (!existsSync(distDir)) return reply.code(404).type('text/html').send(PAGE('时鉴', '<h1>前端还没构建</h1>'))
+  reply.header('cache-control', 'no-store')
   return reply.type('text/html').send(createReadStream(join(distDir, 'index.html')))
 })
 
@@ -241,5 +242,5 @@ app.get('/*', async (req, reply) => {
 
 startPaymentReconcile((m) => app.log.info(m))
 
-await app.listen({ port: config.port, host: '0.0.0.0' })
+await app.listen({ port: config.port, host: config.host })
 app.log.warn(`时鉴 API 已启动 http://localhost:${config.port} | riceMock=${config.rice.mock} xjdaoReady=${Boolean(config.xjdao.clientId)}`)
