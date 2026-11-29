@@ -23,6 +23,10 @@ CREATE TABLE IF NOT EXISTS users (
   trust_level TEXT,
   badge TEXT,
   is_admin INTEGER NOT NULL DEFAULT 0,
+  payee_app_id TEXT,
+  payee_credential TEXT,
+  payee_wallet_id TEXT,
+  payee_point_id TEXT,
   onboarded_at TEXT,
   created_at TEXT NOT NULL
 );
@@ -55,7 +59,9 @@ CREATE TABLE IF NOT EXISTS tasks (
   area TEXT,
   address TEXT,
   reward_grains TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'task',
   status TEXT NOT NULL DEFAULT 'open',
+  payment_id TEXT,
   reject_count INTEGER NOT NULL DEFAULT 0,
   accepted_by TEXT,
   accepted_at TEXT,
@@ -161,6 +167,7 @@ CREATE TABLE IF NOT EXISTS payments (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
   kind TEXT NOT NULL,
+  payee_user_id TEXT,
   amount TEXT NOT NULL,
   payload_json TEXT NOT NULL,
   external_order_id TEXT NOT NULL UNIQUE,

@@ -97,5 +97,46 @@ check('智能体探活可用', ai.status === 200 && ai.json?.data?.enabled === t
 const chain = await c.call('GET', '/api/chain')
 check('实践链按人聚合', chain.json?.data?.stats?.count >= 1, JSON.stringify(chain.json?.data?.stats))
 
+
+/* ---------- 任务链路：发布 → 申请 → 选人 → 提交 → 见证 → 付款 → 完成 ---------- */
+const P = client()
+const W = client()
+const ph = `sp_${stamp}`
+const wh = `sw_${stamp}`
+await P.call('POST', '/api/auth/dev-login', { handle: ph })
+await W.call('POST', '/api/auth/dev-login', { handle: wh })
+await W.call('POST', '/api/me/payee', { appId: 'smoke_app', credential: 'smoke-credential-0123456789abcdef', walletId: 'w1' })
+
+const pub = await P.call('POST', '/api/tasks', { title: `冒烟任务 ${stamp}`, description: '这是一条冒烟测试任务，用于验证见证与付款。', skills: ['摄影'], area: '松阳', rewardGrains: '30' })
+check('发布任务', pub.status === 201 && pub.json?.data?.status === 'open', pub.text.slice(0, 120))
+const taskId = pub.json?.data?.id
+
+const selfApply = await P.call('POST', `/api/tasks/${taskId}/apply`)
+check('不能接自己的任务（403）', selfApply.status === 403)
+
+await W.call('POST', `/api/tasks/${taskId}/apply`, { message: '我在附近' })
+const withApps = await P.call('GET', `/api/tasks/${taskId}`)
+const appId = withApps.json?.data?.applications?.[0]?.id
+check('发布者能看到申请人', !!appId)
+
+const sel = await P.call('POST', `/api/tasks/${taskId}/select`, { applicationId: appId })
+check('确认接单人', sel.json?.data?.status === 'in_progress')
+
+const up2 = await W.call('POST', '/api/uploads', { dataUrl: PHOTO })
+const sub = await W.call('POST', `/api/tasks/${taskId}/submit`, { note: '拍了八张，附屋脊细节说明。', photos: [up2.json?.data?.url] })
+check('提交成果', sub.json?.data?.status === 'submitted')
+
+const wit = await P.call('POST', `/api/tasks/${taskId}/witness`, { decision: 'pass' })
+check('见证通过并生成付款单', wit.status === 200 && !!wit.json?.data?.checkoutUrl && wit.json?.data?.status === 'awaiting_payment', wit.text.slice(0, 140))
+
+const taskMock = (wit.json?.data?.checkoutUrl ?? '').split('/').pop()
+await P.call('POST', `/mock-checkout/${taskMock}/pay`)
+await P.call('GET', `/rice/return?rice_order_id=${taskMock}`)
+const done = await P.call('GET', `/api/tasks/${taskId}`)
+check('付款后任务完成', done.json?.data?.status === 'completed', done.json?.data?.status)
+
+const taskPay = (await P.call('GET', '/api/payments')).json?.data?.find((x) => x.kind === 'task')
+check('付款单收款方是完成者', !!taskPay && taskPay.status === 'paid' && taskPay.payeeUserId !== null, JSON.stringify(taskPay ?? {}))
+
 console.log(`\n结果：${pass} 通过 / ${fail} 失败\n`)
 process.exit(fail === 0 ? 0 : 1)

@@ -1,40 +1,63 @@
 import type { FastifyInstance } from 'fastify'
 import { config } from '../config.ts'
 import { db, iso, nowIso, uid } from '../db.ts'
-import { assertCheckoutUrl, createIntent, getIntent, verifyPayment } from '../rice.ts'
+import { assertCheckoutUrl, createIntent, getIntent, RiceError, verifyPayment } from '../rice.ts'
 import { currentUser } from '../session.ts'
-import { isCanonicalAmount } from '../shared.ts'
 import { createRecord } from './records.ts'
 
 /**
- * 本应用唯一的交易形态：用户把稻米付给应用（Rice payment-intents）。
- * 没有站内余额、没有转账、没有权益核销 —— 收款完成即触发对应业务动作（当前只有「存证一条实践记录」）。
+ * 本应用不做资金池：每一次收款都是「付款人 → 某个收款应用的钱包」。
+ * 收款方可以是平台（默认），也可以是某个绑定了收款应用的用户（任务的完成者、住宿餐饮的提供者）。
  */
 
-export async function startRecordPayment(userId: string, amount: string, payload: any) {
-  const pid = uid('pay')
-  db.prepare(
-    `INSERT INTO payments (id, user_id, kind, amount, payload_json, external_order_id, status, expires_at, created_at)
-     VALUES (?,?, 'record', ?, ?, ?, 'pending', ?, ?)`,
-  ).run(pid, userId, amount, JSON.stringify(payload), pid, iso(Date.now() + config.rice.orderTtlMs), nowIso())
-
-  const payment = await createIntent(pid, amount)
-  const checkoutUrl = assertCheckoutUrl(payment.checkout_url ?? '')
-  db.prepare('UPDATE payments SET rice_payment_id = ?, expires_at = ? WHERE id = ?')
-    .run(payment.id, payment.expires_at ?? iso(Date.now() + config.rice.orderTtlMs), pid)
-  return { paymentId: pid, checkoutUrl, expiresAt: payment.expires_at ?? null }
+export function payeeCredential(payeeUserId: string | null): string | undefined {
+  if (!payeeUserId) return undefined // 平台自己的应用凭证
+  const u = db.prepare('SELECT payee_credential FROM users WHERE id = ?').get(payeeUserId) as any
+  if (!u?.payee_credential) {
+    if (config.rice.mock) return undefined // 模拟环境不校验凭证
+    throw Object.assign(new Error('收款方还没有绑定收款应用'), { code: 'PAYEE_NOT_BOUND', statusCode: 422 })
+  }
+  return u.payee_credential
 }
 
-/** 回跳查单：五项核对 → 幂等落库 → 触发业务动作 */
-export async function settlePayment(paymentId: string, userId: string) {
-  const row = db.prepare('SELECT * FROM payments WHERE id = ? AND user_id = ?').get(paymentId, userId) as any
+export async function startPayment(input: {
+  payerId: string
+  payeeUserId: string | null
+  kind: 'task' | 'record' | 'order'
+  amount: string
+  payload: any
+  note?: string
+}) {
+  const credential = payeeCredential(input.payeeUserId)
+  const pid = uid('pay')
+  db.prepare(
+    `INSERT INTO payments (id, user_id, kind, payee_user_id, amount, payload_json, external_order_id, status, expires_at, created_at)
+     VALUES (?,?,?,?,?,?,?, 'pending', ?, ?)`,
+  ).run(pid, input.payerId, input.kind, input.payeeUserId, input.amount,
+    JSON.stringify(input.payload), pid, iso(Date.now() + config.rice.orderTtlMs), nowIso())
+
+  try {
+    const payment = await createIntent(pid, input.amount, credential)
+    const checkoutUrl = assertCheckoutUrl(payment.checkout_url ?? '')
+    db.prepare('UPDATE payments SET rice_payment_id = ?, expires_at = ? WHERE id = ?')
+      .run(payment.id, payment.expires_at ?? iso(Date.now() + config.rice.orderTtlMs), pid)
+    return { paymentId: pid, checkoutUrl, expiresAt: payment.expires_at ?? null, amount: input.amount }
+  } catch (e) {
+    db.prepare(`UPDATE payments SET status = 'failed' WHERE id = ?`).run(pid)
+    throw e
+  }
+}
+
+/** 回跳查单 → 五项核对 → 幂等落库 → 触发业务动作 */
+export async function settlePayment(paymentId: string, payerId: string) {
+  const row = db.prepare('SELECT * FROM payments WHERE id = ? AND user_id = ?').get(paymentId, payerId) as any
   if (!row) return { state: 'not_found' as const }
   if (row.status === 'paid') return { state: 'paid' as const, resultId: row.result_id }
 
-  const p = await getIntent(row.rice_payment_id)
+  const credential = payeeCredential(row.payee_user_id ?? null)
+  const p = await getIntent(row.rice_payment_id, credential)
   if (p.status !== 'succeeded') return { state: p.status as string }
 
-  // 五项核对（文档 §4）
   if (p.id !== row.rice_payment_id) return { state: 'mismatch:id' as const }
   if (p.external_order_id !== row.external_order_id) return { state: 'mismatch:external' as const }
   if (config.rice.pointId && p.point_id !== config.rice.pointId) return { state: 'mismatch:point' as const }
@@ -48,14 +71,21 @@ export async function settlePayment(paymentId: string, userId: string) {
     const upd = db.prepare(
       `UPDATE payments SET status = 'paid', rice_transaction_id = ?, paid_at = ? WHERE id = ? AND status = 'pending'`,
     ).run(p.transaction_id, nowIso(), row.id)
+
     let resultId = row.result_id
     if (Number(upd.changes) > 0) {
-      if (row.kind === 'record') {
-        const payload = JSON.parse(row.payload_json)
+      const payload = JSON.parse(row.payload_json || '{}')
+      if (row.kind === 'task') {
+        db.prepare(`UPDATE tasks SET status = 'completed', finished_at = ?, payment_id = ? WHERE id = ? AND status = 'awaiting_payment'`)
+          .run(nowIso(), row.id, payload.taskId)
+        db.prepare('INSERT INTO task_events (id, task_id, actor_id, kind, payload_json, created_at) VALUES (?,?,?,?,?,?)')
+          .run(uid('tev'), payload.taskId, row.user_id, 'paid', JSON.stringify({ amount: row.amount, paymentId: row.id }), nowIso())
+        resultId = payload.taskId
+      } else if (row.kind === 'record') {
         const record = createRecord({ userId: row.user_id, ...payload })
         resultId = record.id
-        db.prepare('UPDATE payments SET result_id = ? WHERE id = ?').run(resultId, row.id)
       }
+      db.prepare('UPDATE payments SET result_id = ? WHERE id = ?').run(resultId, row.id)
     }
     db.exec('COMMIT')
     return { state: 'paid' as const, resultId }
@@ -65,6 +95,39 @@ export async function settlePayment(paymentId: string, userId: string) {
 }
 
 export async function paymentRoutes(app: FastifyInstance) {
+  /* 收款应用绑定：用户把自己注册的 Rice 收款应用交给平台，用于接收任务的稻米 */
+  app.get('/api/me/payee', async (req) => {
+    const me = currentUser(req)
+    if (!me) return { ok: true, data: null }
+    const row = db.prepare('SELECT payee_app_id, payee_wallet_id, payee_point_id, payee_credential FROM users WHERE id = ?').get(me.id) as any
+    return {
+      ok: true,
+      data: row?.payee_credential
+        ? { bound: true, appId: row.payee_app_id, walletId: row.payee_wallet_id, pointId: row.payee_point_id }
+        : { bound: false },
+    }
+  })
+
+  app.post('/api/me/payee', async (req, reply) => {
+    const me = currentUser(req)
+    if (!me) return reply.code(401).send({ ok: false, error: { code: 'UNAUTHORIZED', message: '请先登录' } })
+    const b = (req.body ?? {}) as any
+    const appId = String(b.appId ?? '').trim()
+    const credential = String(b.credential ?? '').trim()
+    if (!appId || credential.length < 16) {
+      return reply.code(422).send({ ok: false, error: { code: 'INVALID_INPUT', message: '请填写应用 ID 与完整密钥' } })
+    }
+    db.prepare('UPDATE users SET payee_app_id = ?, payee_credential = ?, payee_wallet_id = ?, payee_point_id = ? WHERE id = ?')
+      .run(appId, credential, String(b.walletId ?? '').slice(0, 64) || null, String(b.pointId ?? '').slice(0, 64) || null, me.id)
+    return { ok: true, data: { bound: true, appId } }
+  })
+
+  app.delete('/api/me/payee', async (req) => {
+    const me = currentUser(req)
+    if (me) db.prepare('UPDATE users SET payee_app_id = NULL, payee_credential = NULL, payee_wallet_id = NULL, payee_point_id = NULL WHERE id = ?').run(me.id)
+    return { ok: true, data: { bound: false } }
+  })
+
   app.get('/api/payments', async (req, reply) => {
     const me = currentUser(req)
     if (!me) return reply.code(401).send({ ok: false, error: { code: 'UNAUTHORIZED', message: '请先登录' } })
@@ -73,7 +136,7 @@ export async function paymentRoutes(app: FastifyInstance) {
       ok: true,
       data: rows.map((r) => ({
         id: r.id, kind: r.kind, amount: r.amount, status: r.status,
-        resultId: r.result_id, createdAt: r.created_at, paidAt: r.paid_at,
+        resultId: r.result_id, createdAt: r.created_at, paidAt: r.paid_at, payeeUserId: r.payee_user_id,
       })),
     }
   })
@@ -81,8 +144,7 @@ export async function paymentRoutes(app: FastifyInstance) {
   app.post('/api/payments/:id/recheck', async (req, reply) => {
     const me = currentUser(req)
     if (!me) return reply.code(401).send({ ok: false, error: { code: 'UNAUTHORIZED', message: '请先登录' } })
-    const r = await settlePayment((req.params as any).id, me.id)
-    return { ok: true, data: r }
+    return { ok: true, data: await settlePayment((req.params as any).id, me.id) }
   })
 
   app.get('/rice/return', async (req, reply) => {
@@ -99,27 +161,23 @@ export async function paymentRoutes(app: FastifyInstance) {
     if (row.user_id !== me.id) return reply.code(403).type('text/html').send('<p>无权查看该支付单</p>')
 
     const r = await settlePayment(row.id, me.id)
-    return reply.code(303)
-      .header('location', `/chain?state=${encodeURIComponent(r.state)}`)
-      .header('cache-control', 'no-store')
-      .send()
+    const to = row.kind === 'task' ? `/tasks/${JSON.parse(row.payload_json).taskId}?state=${r.state}` : `/chain?state=${r.state}`
+    return reply.code(303).header('location', to).header('cache-control', 'no-store').send()
   })
 }
-
 
 /** 有界轮询：用户关页面 / 网络抖动时补入账 */
 export function startPaymentReconcile(log: (m: string) => void = () => {}) {
   const timer = setInterval(async () => {
     const rows = db.prepare(
       `SELECT id, user_id FROM payments
-        WHERE status = 'pending' AND rice_payment_id IS NOT NULL
-          AND created_at >= ? LIMIT 20`,
+        WHERE status = 'pending' AND rice_payment_id IS NOT NULL AND created_at >= ? LIMIT 20`,
     ).all(iso(Date.now() - 26 * 3600 * 1000)) as any[]
     for (const r of rows) {
       try {
         const res = await settlePayment(r.id, r.user_id)
         if (res.state !== 'pending') log(`[pay] ${r.id} -> ${res.state}`)
-      } catch (e) { log(`[pay] ${r.id} error`) }
+      } catch { log(`[pay] ${r.id} error`) }
     }
   }, 60_000)
   timer.unref?.()

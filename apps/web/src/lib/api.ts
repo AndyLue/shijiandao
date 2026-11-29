@@ -24,6 +24,7 @@ export const api = {
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body ?? {}),
   }).then(parse) as Promise<T>,
+  delete: <T,>(p: string) => fetch(p, { method: 'DELETE', credentials: 'include' }).then(parse) as Promise<T>,
   patch: <T,>(p: string, body?: any) => fetch(p, {
     method: 'PATCH', credentials: 'include',
     headers: { 'content-type': 'application/json' },
@@ -47,12 +48,13 @@ export interface User {
 export interface Task {
   id: string; title: string; description: string; skills: string[]
   startAt: string | null; endAt: string | null; area: string | null; address: string | null
-  rewardGrains: string; status: 'open'|'in_progress'|'submitted'|'completed'|'cancelled'|'disputed'
-  rejectCount: number; createdAt: string; submittedAt: string | null; witnessDeadline: string | null
-  finishedAt: string | null
-  publisher: { id: string; nickname: string; handle: string; trustScore: string | null; badge?: string | null }
-  worker: null | { id: string; nickname: string; handle: string; trustScore: string | null }
-  escrowStatus: string | null
+  rewardGrains: string
+  kind: 'task' | 'service'
+  status: 'open' | 'in_progress' | 'submitted' | 'awaiting_payment' | 'completed' | 'cancelled'
+  rejectCount: number; createdAt: string; submittedAt: string | null; finishedAt: string | null
+  paymentId: string | null
+  publisher: { id: string; nickname: string; handle: string; area: string | null; payeeReady: boolean }
+  worker: null | { id: string; nickname: string; handle: string; area: string | null; payeeReady: boolean }
   applicationCount: number
   myApplication: { id: string; status: string } | null
   canApply: boolean
@@ -60,10 +62,17 @@ export interface Task {
   isWorker: boolean
   applications?: {
     id: string; status: string; message: string; createdAt: string
-    user: { id: string; nickname: string; handle: string; trustScore: string | null; skills: string[]; skillHit: number }
+    user: { id: string; nickname: string; handle: string; payeeReady: boolean; skills: string[] }
   }[]
-  latestSubmission: null | { id: string; note: string; photos: string[]; photoHash: string; seq: number; createdAt: string }
-  matchScore?: number
+  latestSubmission: null | { id: string; note: string; photos: string[]; hash: string; seq: number; createdAt: string }
+  checkoutUrl?: string
+}
+
+export interface PayeeInfo {
+  bound: boolean
+  appId?: string
+  walletId?: string
+  pointId?: string
 }
 
 export interface Right {

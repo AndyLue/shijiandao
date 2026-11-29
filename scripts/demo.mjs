@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 演示数据：账户 + 实践记录（每条走一次真实收款流程）。
+ * 演示数据：账户 + 收款应用 + 任务/服务 + 实践记录（记录走一次真实收款流程）
  *   node scripts/demo.mjs
  */
 const BASE = process.env.BASE || 'http://localhost:8788'
@@ -45,31 +45,54 @@ const bob = await login('bob')
 const carol = await login('carol')
 console.log('账户就绪：alice / bob / carol')
 
-/** 走一遍：建单 → 模拟收银台付款 → 回跳查单 → 落链 */
+// 收款应用（模拟环境不校验真伪；真实环境要填自己的 appId + RICE_PAYMENT_KEY）
+for (const [c, h] of [[alice, 'alice'], [bob, 'bob']]) {
+  await c.call('POST', '/api/me/payee', {
+    appId: `demo_${h}_app`, credential: `demo-credential-${h}-0123456789abcdef`,
+    walletId: `wallet_${h}`, pointId: 'point_rice',
+  })
+}
+console.log('收款应用已绑定：alice / bob')
+
+const tasks = [
+  { kind: 'service', title: '陈家铺老屋 · 住一晚', description: '一晚含早粥，需提前三天预约，节假日不可用。土灶、天井、能看云海。', skills: [], area: '浙江松阳', rewardGrains: '80', address: '陈家铺村 17 号' },
+  { kind: 'service', title: '沙溪周五市集 · 半日向导', description: '周五上午 9 点戏台旁集合，带你认白族吃食与手艺，雨天照常。', skills: ['向导'], area: '云南大理', rewardGrains: '30' },
+  { kind: 'task', title: '帮忙拍一组村口老屋的晨光照片', description: '早上七点前后，拍 8 张老屋立面与屋脊细节，附一段说明。照片要原图。', skills: ['摄影'], area: '浙江松阳', rewardGrains: '60' },
+  { kind: 'task', title: '给红糖坊写一段产品文案', description: '今年冬至开锅，需要一段 200 字左右的介绍，要有工艺细节，不要空话。', skills: ['文案'], area: '浙江松阳', rewardGrains: '25' },
+]
+for (const t of tasks) {
+  const r = await alice.call('POST', '/api/tasks', t)
+  console.log(`发布「${t.title}」 ->`, r.status === 201 ? r.json.data.id : r.text)
+}
+
+const open = await bob.call('GET', '/api/tasks?scope=open&kind=task')
+const target = open.json?.data?.[0]
+if (target) {
+  const r = await bob.call('POST', `/api/tasks/${target.id}/apply`, { message: '我就在松阳，早上有空。' })
+  console.log('bob 申请任务 ->', r.status === 200 ? 'ok' : r.text)
+}
+
+/** 记录：建单 → 模拟收银台 → 回跳 → 落链 */
 async function writeRecord(c, note, place, tags, photoIdx) {
   const up = await c.call('POST', '/api/uploads', { dataUrl: photo(photoIdx) })
   const r = await c.call('POST', '/api/records', { note, photos: [up.json.data.url], place, tags })
   if (r.status === 201) return r.json.data
   if (r.status !== 202) throw new Error('建单失败: ' + r.text)
-
   const mockId = r.json.data.checkoutUrl.split('/').pop()
   await c.call('POST', `/mock-checkout/${mockId}/pay`)
-  const back = await c.call('GET', `/rice/return?rice_order_id=${mockId}`)
+  await c.call('GET', `/rice/return?rice_order_id=${mockId}`)
   const list = await c.call('GET', '/api/records')
-  void back
   return (list.json.data || []).find((x) => x.note === note) ?? null
 }
 
 const rows = [
-  [alice, '在陈家铺守了一锅红糖，从榨汁到起沙三个小时，老师傅说火候看泡沫的颜色。拍了灶台和起沙的两张。', '浙江松阳', ['手艺', '村里日常'], 1],
-  [alice, '把晒秋的竹匾重新刷了一遍桐油，晾在屋檐下。风大，压了两块石头。', '浙江松阳', ['手艺'], 2],
+  [alice, '在陈家铺守了一锅红糖，从榨汁到起沙三个小时，老师傅说火候看泡沫的颜色。', '浙江松阳', ['手艺'], 1],
   [bob, '带三个孩子编了一下午竹篮，最小的那个编反了三次，最后自己笑出声。', '浙江临安', ['竹编'], 3],
-  [carol, '周五在寺登街跟着白族阿婆认了三种野菜，她说春天的最苦，夏天的最香。', '云南大理', ['市集', '吃食'], 4],
+  [carol, '周五在寺登街跟着白族阿婆认了三种野菜，她说春天的最苦，夏天的最香。', '云南大理', ['市集'], 4],
 ]
-
 for (const [c, note, place, tags, p] of rows) {
   const rec = await writeRecord(c, note, place, tags, p)
-  console.log(`记录「${note.slice(0, 12)}…」 ->`, rec ? rec.hash.slice(0, 12) : '失败')
+  console.log(`记录「${note.slice(0, 10)}…」 ->`, rec ? rec.hash.slice(0, 12) : '失败')
 }
 
-console.log('\n完成。每条记录都走过一次「建单 → 收银台 → 回跳 → 落链」。')
+console.log('\n完成。任务/服务由 alice 发布、bob 可接；记录已落链。')

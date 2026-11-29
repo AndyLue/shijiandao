@@ -25,13 +25,13 @@ export class RiceError extends Error {
   }
 }
 
-async function call(path: string, init?: RequestInit): Promise<any> {
+async function call(path: string, init?: RequestInit, credential?: string): Promise<any> {
   const res = await fetch(new URL(path, config.rice.apiBaseUrl), {
     ...init,
     redirect: 'error',
     signal: AbortSignal.timeout(10_000),
     headers: {
-      authorization: `Bearer ${config.rice.paymentKey}`,
+      authorization: `Bearer ${credential || config.rice.paymentKey}`,
       'content-type': 'application/json',
       ...(init?.headers ?? {}),
     },
@@ -46,19 +46,19 @@ async function call(path: string, init?: RequestInit): Promise<any> {
   return body?.data
 }
 
-export async function createIntent(externalOrderId: string, amount: string): Promise<RicePayment> {
+export async function createIntent(externalOrderId: string, amount: string, credential?: string): Promise<RicePayment> {
   if (config.rice.mock) return mockCreate(externalOrderId, amount)
   const data = await call('/v1/payment-intents', {
     method: 'POST',
     body: JSON.stringify({ external_order_id: externalOrderId, amount }),
-  })
+  }, credential)
   if (!data?.id || !data?.checkout_url) throw new RiceError(502, 'rice_bad_response')
   return data as RicePayment
 }
 
-export async function getIntent(ricePaymentId: string): Promise<RicePayment> {
+export async function getIntent(ricePaymentId: string, credential?: string): Promise<RicePayment> {
   if (config.rice.mock) return mockGet(ricePaymentId)
-  const data = await call(`/v1/payment-intents/${encodeURIComponent(ricePaymentId)}`)
+  const data = await call(`/v1/payment-intents/${encodeURIComponent(ricePaymentId)}`, undefined, credential)
   if (!data?.id) throw new RiceError(502, 'rice_bad_response')
   return data as RicePayment
 }

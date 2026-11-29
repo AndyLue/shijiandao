@@ -1,6 +1,8 @@
 import { NavLink, Outlet, Route, Routes, Link, useLocation } from 'react-router-dom'
 import { useAuth } from './lib/auth.tsx'
 import Home from './pages/Home.tsx'
+import Tasks from './pages/Tasks.tsx'
+import TaskDetail from './pages/TaskDetail.tsx'
 import Chain from './pages/Chain.tsx'
 import Me from './pages/Me.tsx'
 import Login from './pages/Login.tsx'
@@ -26,6 +28,7 @@ function TopBar() {
         <Link to="/" className="brand"><Seal /><span><strong>时鉴</strong><em>DAO</em></span></Link>
         <nav className="nav">
           <NavLink to="/" end>首页</NavLink>
+          <NavLink to="/tasks">任务</NavLink>
           <NavLink to="/chain">实践链</NavLink>
           <NavLink to="/me">我的</NavLink>
         </nav>
@@ -46,9 +49,9 @@ function TabBar() {
   const { user } = useAuth()
   return (
     <nav className="tabbar">
-      <NavLink to="/" end><span>首页</span></NavLink>
+      <NavLink to="/tasks"><span>任务</span></NavLink>
       <NavLink to="/chain"><span>实践链</span></NavLink>
-      <NavLink to="/chain?write=1"><span className="tab-main">记一笔</span></NavLink>
+      <NavLink to="/tasks?new=1"><span className="tab-main">发布</span></NavLink>
       <NavLink to="/me"><span>{user ? '我的' : '登录'}</span></NavLink>
     </nav>
   )
@@ -81,6 +84,8 @@ export default function App() {
     <Routes>
       <Route element={<Layout />}>
         <Route index element={<Home />} />
+        <Route path="tasks" element={<Tasks />} />
+        <Route path="tasks/:id" element={<TaskDetail />} />
         <Route path="chain" element={<Chain />} />
         <Route path="me" element={<Me />} />
         <Route path="login" element={<Login />} />

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
 import { config } from '../config.ts'
 import { db, nowIso, uid } from '../db.ts'
-import { startRecordPayment } from './payments.ts'
+import { startPayment } from './payments.ts'
 import { currentUser } from '../session.ts'
 
 const fail = (reply: any, s: number, code: string, msg: string) =>
@@ -69,7 +69,9 @@ export async function recordRoutes(app: FastifyInstance) {
     // 收费存证：先建单，付款回跳后才写入链（收款走 Rice payment-intents）
     if (price > 0) {
       try {
-        const pay = await startRecordPayment(me.id, String(price), payload)
+        const pay = await startPayment({
+          payerId: me.id, payeeUserId: null, kind: 'record', amount: String(price), payload,
+        })
         return reply.code(202).send({ ok: true, data: { needsPayment: true, amount: String(price), ...pay } })
       } catch (e: any) {
         return fail(reply, 502, e?.code ?? 'RICE_UPSTREAM_ERROR', '支付通道暂时不可用，请稍后重试')

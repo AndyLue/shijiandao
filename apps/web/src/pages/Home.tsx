@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { api } from '../lib/api.ts'
+import { api, type Task } from '../lib/api.ts'
 import { useAuth } from '../lib/auth.tsx'
 import { Money, CTA } from '../components/Bits.tsx'
 
@@ -13,9 +13,11 @@ export interface RecordItem {
 export default function Home() {
   const { user } = useAuth()
   const [records, setRecords] = useState<RecordItem[]>([])
+  const [tasks, setTasks] = useState<Task[]>([])
 
   useEffect(() => {
     api.get<RecordItem[]>('/api/records').then(setRecords).catch(() => {})
+    api.get<Task[]>('/api/tasks?scope=open').then(setTasks).catch(() => {})
   }, [user])
 
   return (
@@ -30,6 +32,24 @@ export default function Home() {
         <div className="row gap" style={{ marginTop: 18 }}>
           <CTA to="/chain?write=1">记一笔实践</CTA>
           {!user && <CTA to="/login" ghost>先登录</CTA>}
+        </div>
+      </section>
+
+      <section className="section">
+        <header className="section-head">
+          <div><span className="eyebrow">任务</span><h2>用稻米换一次帮忙</h2></div>
+          <Link className="btn btn-ghost btn-sm" to="/tasks">全部</Link>
+        </header>
+        {tasks.length === 0 && <p className="muted small">还没有待匹配的任务。</p>}
+        <div className="grid-2">
+          {tasks.slice(0, 4).map((t) => (
+            <Link key={t.id} to={`/tasks/${t.id}`} className="task-card">
+              <div className="task-card-top"><span className="chip chip-rice">待匹配</span><Money value={t.rewardGrains} size="sm" /></div>
+              <h3>{t.title}</h3>
+              <p className="task-desc">{t.description.slice(0, 46)}…</p>
+              <div className="task-card-foot"><span className="muted small">{t.publisher.nickname}</span><span className="muted small">{t.applicationCount} 人申请</span></div>
+            </Link>
+          ))}
         </div>
       </section>
 

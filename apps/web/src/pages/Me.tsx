@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { api, type User } from '../lib/api.ts'
+import { api, type PayeeInfo, type User } from '../lib/api.ts'
 import { useAuth } from '../lib/auth.tsx'
 import type { RecordItem } from './Home.tsx'
 
@@ -15,18 +15,35 @@ export default function Me() {
   const [editing, setEditing] = useState(false)
   const [form, setForm] = useState({ nickname: '', bio: '', area: '', skills: [] as string[] })
   const [busy, setBusy] = useState(false)
+  const [payee, setPayee] = useState<PayeeInfo | null>(null)
+  const [payeeForm, setPayeeForm] = useState({ appId: '', credential: '', walletId: '', pointId: '' })
+  const [payeeMsg, setPayeeMsg] = useState('')
 
   useEffect(() => {
     if (!user) return
     setForm({ nickname: user.nickname, bio: user.bio, area: user.area, skills: user.skills })
     api.get<RecordItem[]>('/api/records?scope=mine').then(setRecords).catch(() => {})
     api.get<Payment[]>('/api/payments').then(setPayments).catch(() => {})
+    api.get<PayeeInfo>('/api/me/payee').then(setPayee).catch(() => {})
   }, [user])
 
   if (!loading && !user) {
     return <div className="wrap page narrow"><h1>我的</h1><p className="muted">登录后管理资料与实践链。</p><Link className="btn" to="/login?next=/me">去登录</Link></div>
   }
   if (!user) return <div className="wrap page"><p className="muted">…</p></div>
+
+  async function bindPayee() {
+    setPayeeMsg('')
+    try {
+      const r = await api.post<PayeeInfo>('/api/me/payee', payeeForm)
+      setPayee(r); setPayeeMsg('已绑定。以后完成别人的任务，稻米会直接进这个收款钱包。')
+    } catch (e: any) { setPayeeMsg(e.message) }
+  }
+
+  async function unbindPayee() {
+    await api.delete?.('/api/me/payee').catch(() => {})
+    setPayee({ bound: false })
+  }
 
   async function save() {
     setBusy(true)
@@ -94,6 +111,34 @@ export default function Me() {
             </li>
           ))}
         </ul>
+      </section>
+
+      <section className="section">
+        <header className="section-head"><div><span className="eyebrow">收款</span><h2>我的收款应用</h2></div></header>
+        {payee?.bound ? (
+          <div className="panel">
+            <p className="small">已绑定：{payee.appId}{payee.walletId ? ` · 钱包 ${payee.walletId}` : ''}</p>
+            <p className="hint">完成别人的任务后，稻米会直接付进这个应用绑定的收款钱包，平台不经手。</p>
+            <button className="btn btn-ghost btn-sm" onClick={unbindPayee}>解绑</button>
+          </div>
+        ) : (
+          <div className="write-box">
+            <p className="muted small">
+              要接任务拿稻米，需要先绑定一个你自己的 Rice 收款应用（乡建 DAO → 我的 → 积分支付应用）。
+              稻米会直接进这个应用的钱包，平台不碰钱。
+            </p>
+            <div className="form">
+              <label className="field"><span>应用 ID</span><input value={payeeForm.appId} onChange={(e) => setPayeeForm({ ...payeeForm, appId: e.target.value })} /></label>
+              <label className="field"><span>RICE_PAYMENT_KEY</span><input value={payeeForm.credential} onChange={(e) => setPayeeForm({ ...payeeForm, credential: e.target.value })} placeholder="应用密钥，只存在服务端" /></label>
+              <div className="field-row">
+                <label className="field"><span>收款钱包 ID（可选）</span><input value={payeeForm.walletId} onChange={(e) => setPayeeForm({ ...payeeForm, walletId: e.target.value })} /></label>
+                <label className="field"><span>积分 ID（可选）</span><input value={payeeForm.pointId} onChange={(e) => setPayeeForm({ ...payeeForm, pointId: e.target.value })} /></label>
+              </div>
+              <button className="btn" onClick={bindPayee}>绑定收款应用</button>
+              {payeeMsg && <p className="hint">{payeeMsg}</p>}
+            </div>
+          </div>
+        )}
       </section>
 
       <section className="section">
