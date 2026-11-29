@@ -1,98 +1,92 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { api, type Task, type WalletData } from '../lib/api.ts'
+import { api, type Right, type WalletData } from '../lib/api.ts'
 import { useAuth } from '../lib/auth.tsx'
-import { TaskCard, Empty, Money } from '../components/Bits.tsx'
+import { Money, CTA } from '../components/Bits.tsx'
+
+export interface RecordItem {
+  id: string; note: string; photos: string[]; place: string | null; tags: string[]
+  hash: string; createdAt: string; witnessCount: number; witnessed: boolean; isMine: boolean
+  author: { id: string; nickname: string; handle: string; area: string | null; skills: string[] }
+}
 
 export default function Home() {
   const { user } = useAuth()
-  const [tasks, setTasks] = useState<Task[]>([])
+  const [records, setRecords] = useState<RecordItem[]>([])
+  const [rights, setRights] = useState<Right[]>([])
   const [wallet, setWallet] = useState<WalletData | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [picks, setPicks] = useState<{ id: string; title: string; score: number; reason: string }[] | null>(null)
-  const [aiSource, setAiSource] = useState('')
-  const [aiBusy, setAiBusy] = useState(false)
 
   useEffect(() => {
-    api.get<Task[]>('/api/tasks?scope=open').then(setTasks).catch(() => {}).finally(() => setLoading(false))
+    api.get<RecordItem[]>('/api/records').then(setRecords).catch(() => {})
+    api.get<Right[]>('/api/rights?scope=market').then(setRights).catch(() => {})
     if (user) api.get<WalletData>('/api/wallet').then(setWallet).catch(() => {})
   }, [user])
-
-  async function aiPick() {
-    setAiBusy(true)
-    try {
-      const r = await api.post<{ picks: any[]; source: string }>('/api/ai/recommend')
-      setPicks(r.picks); setAiSource(r.source)
-    } catch { /* 静默：AI 只是加分项 */ }
-    finally { setAiBusy(false) }
-  }
-
-  const ordered = picks
-    ? picks.map((p) => tasks.find((t) => t.id === p.id)).filter(Boolean) as Task[]
-    : tasks
 
   return (
     <div className="wrap page">
       <section className="hero">
-        <div className="hero-eyebrow">时鉴 DAO · 实践互鉴</div>
-        <h1>用时间去见证，<br />用互鉴建立信任。</h1>
+        <div className="hero-eyebrow">时鉴 DAO · 实践与互鉴</div>
+        <h1>做过的事，<br />留成一条链。</h1>
         <p className="lede">
-          任何账户都能发布、接单、见证、兑换。认证不解锁功能，只让 xjdao 的信任分替你说话。
-          稻米不可提现，只能在平台内换一份真实的权益。
+          你拍下、写下、被人见证——三段就成链。稻米不靠发放，靠别人愿意为你的实践付一次。
+          不可提现，只能换村里真实的一晚、一餐、一门手艺。
         </p>
-        {user && wallet ? (
+        <div className="row gap" style={{ marginTop: 18 }}>
+          <CTA to="/chain?write=1">记一笔实践</CTA>
+          <CTA to="/rights" ghost>看看能换什么</CTA>
+        </div>
+        {user && wallet && (
           <div className="hero-wallet">
             <div><span className="muted small">可用</span><Money value={wallet.available} size="lg" /></div>
-            <div><span className="muted small">冻结中</span><Money value={wallet.frozen} /></div>
-            <Link className="btn btn-ghost btn-sm" to="/wallet">稻米明细</Link>
-          </div>
-        ) : (
-          <div className="row gap">
-            <Link className="btn" to="/tasks/new">发布一个任务</Link>
-            <Link className="btn btn-ghost" to="/login?next=/">先登录</Link>
+            <div><span className="muted small">托管中</span><Money value={wallet.frozen} /></div>
           </div>
         )}
       </section>
 
       <section className="section">
         <header className="section-head">
-          <div>
-            <span className="eyebrow">适合我接的</span>
-            <h2>正在等人认领的任务</h2>
-          </div>
-          <div className="row gap">
-            <button className="btn btn-ghost btn-sm" onClick={aiPick} disabled={aiBusy || !user}>
-              {aiBusy ? '正在挑…' : '让时鉴帮我挑'}
-            </button>
-            <Link className="btn btn-ghost btn-sm" to="/tasks/new">发布</Link>
-          </div>
+          <div><span className="eyebrow">实践链</span><h2>最近被记下来的</h2></div>
+          <Link className="btn btn-ghost btn-sm" to="/chain">看全部</Link>
         </header>
-        {picks && picks.length > 0 && (
-          <div className="ai-card">
-            <div className="row between">
-              <span className="eyebrow" style={{ margin: 0 }}>AI 匹配说明</span>
-              <span className="muted small">{aiSource === 'rules' ? '规则排序（智能体不可用时的降级）' : 'Hermes · shijian'}</span>
-            </div>
-            <ol>
-              {picks.slice(0, 3).map((p) => (
-                <li key={p.id}><b>{p.title}</b><span className="muted small"> · {p.reason}</span></li>
-              ))}
-            </ol>
-          </div>
-        )}
-        {loading && <p className="muted small">正在找活…</p>}
-        {!loading && tasks.length === 0 && (
-          <Empty text="还没有待匹配的任务。成为第一个发布的人。" action={<Link className="btn" to="/tasks/new">发布任务</Link>} />
-        )}
+        {records.length === 0 && <p className="muted small">还没有记录。第一条链，从你开始。</p>}
         <div className="grid-2">
-          {ordered.map((t) => <TaskCard key={t.id} task={t} />)}
+          {records.slice(0, 4).map((r) => (
+            <article key={r.id} className="record-mini">
+              <div className="record-mini-photo">
+                {r.photos[0] ? <img src={r.photos[0]} alt="" /> : <div className="photo-fallback" />}
+              </div>
+              <div>
+                <div className="row between">
+                  <span className="muted small">{r.author.nickname}{r.place ? ` · ${r.place}` : ''}</span>
+                  <span className="muted small">{r.witnessCount} 人互鉴</span>
+                </div>
+                <p className="record-note">{r.note.slice(0, 68)}{r.note.length > 68 ? '…' : ''}</p>
+              </div>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      <section className="section">
+        <header className="section-head">
+          <div><span className="eyebrow">权益</span><h2>稻米能换的东西</h2></div>
+          <Link className="btn btn-ghost btn-sm" to="/rights">全部</Link>
+        </header>
+        <div className="grid-2">
+          {rights.slice(0, 4).map((r) => (
+            <article key={r.id} className="right-card">
+              <div className="row between"><span className="tag">{r.type === 'stay' ? '住宿' : r.type === 'meal' ? '餐食' : r.type === 'skill' ? '技能' : '其他'}</span><Money value={r.priceGrains} /></div>
+              <h3>{r.title}</h3>
+              <p className="muted small">{r.usageNote || '—'}</p>
+            </article>
+          ))}
         </div>
       </section>
 
       <section className="section how">
-        <div className="how-item"><span className="num">01</span><h3>发布即冻结</h3><p>发布任务时冻结对应稻米，见证通过才结算给对方。取消原路退回。</p></div>
-        <div className="how-item"><span className="num">02</span><h3>见证才算数</h3><p>接单者提交照片与说明，发布者 48 小时内见证；超时自动通过。</p></div>
-        <div className="how-item"><span className="num">03</span><h3>稻米只能换权益</h3><p>不可提现、不可转账。每一步都记在流水里，余额永远是流水之和。</p></div>
+        <div className="how-item"><span className="num">01</span><h3>记一笔</h3><p>照片 + 一段话，服务端打时间戳并对照片做 sha256，写进不可编辑的链。</p></div>
+        <div className="how-item"><span className="num">02</span><h3>被互鉴</h3><p>别人点一次互鉴，这条记录多一分可信。信任不靠自吹，靠别人愿意作证。</p></div>
+        <div className="how-item"><span className="num">03</span><h3>换一份真实</h3><p>稻米被兑换时先托管，提供方核销才到账；7 天没核销自动结算，拒绝就退回。</p></div>
       </section>
     </div>
   )

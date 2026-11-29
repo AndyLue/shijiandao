@@ -1,80 +1,70 @@
 # 时鉴 DAO · shijiandao
 
-> 一个基于实践与互鉴的信任网络。任何账户都能发布任务、接取任务、见证他人、积累稻米。
-> 认证通过 xjdao 完成，只提升信任度，不改变功能权限。
+> 做过的事，留成一条链；别人愿意为它付一次稻米；稻米只能换村里真实的一晚、一餐、一门手艺。
 >
 > **用时间去见证，用互鉴建立信任，用平权保证每个人都有机会。**
+
+本期是 48 小时比赛版：只做能演示的五个亮点 —— 实践链 / 互鉴 / 权益兑换核销 / 真实稻米支付 / 智能体。
+任务体系与运营后台的代码保留在仓库里，默认关闭（`ENABLE_TASKS=1` / `ENABLE_ADMIN=1` 才挂载）。
 
 ---
 
 ## 1. 30 秒跑起来
 
 ```bash
-# Node ≥ 22、pnpm ≥ 9
 pnpm install
-cp .env.example .env      # 默认 DEV_LOGIN=1 + RICE_MOCK=1，无凭证也能跑全链路
-pnpm dev                  # API :8788 + Web :5174
+cp .env.example .env       # 默认 DEV_LOGIN=1 + RICE_MOCK=1，无凭证也能跑全链路
+pnpm dev                   # API :8788 / Web :5174
+
+node scripts/demo.mjs      # 造演示数据：3 账户 + 3 权益 + 5 条记录 + 互鉴
+node scripts/smoke.mjs     # 21 项端到端断言（会写入测试数据）
 ```
 
-打开 http://localhost:5174 ，右上「登录」→ 选 **alice（发布者）/ bob（接单者）/ admin（运营）**。
+打开 http://localhost:5174 → 右上「登录」→ **alice / bob / carol**。
 
-```bash
-node scripts/smoke.mjs    # 27 项端到端断言（无需凭证）
-node scripts/demo.mjs     # 造演示数据：3 账户 + 种子稻米 + 3 任务 + 2 权益
-```
+> 重置演示数据：停掉服务 → 删 `apps/api/data/app.db*` → 重启 → `node scripts/demo.mjs`。
 
 | 开关 | 作用 | 上线前 |
 | --- | --- | --- |
-| `DEV_LOGIN=1` | 开发登录；`DEV_ADMIN_HANDLE` 指定运营账号 | **必须 0**（production 启动会拒绝） |
+| `DEV_LOGIN=1` | 开发登录 + `/api/dev/seed` 发米（仅开发环境注册） | **必须 0**（production 启动会拒绝） |
 | `RICE_MOCK=1` | 本地假收银台 | **必须 0**（production 启动会拒绝） |
 
 ---
 
-## 2. 三道主链路
+## 2. 五个亮点怎么连起来
 
 ```
-发布者：发任务(冻结 N 稻米) → 从申请人里选一个 → [48h 内见证]
-        → 通过：接单者到账 / 驳回：回到进行中(最多2次) / 超时：系统自动通过
-接单者：逛推荐 → 申请 → 被选中 → 提交(1–9 张照片 + 说明 + sha256) → 等见证 → 稻米入账
-权益方：提供权益 → 被兑换(托管冻结) → 7 天内核销 / 超时自动核销 / 拒绝则退回
+记一笔 ──→ 照片 + 正文 + 时间戳 → sha256 存证 → 不可编辑的实践链
+             ↑
+        别人点一次互鉴（一人一次、不能自证）
+             ↓
+稻米 ──→ 兑换权益（进托管）──→ 提供方核销 ──→ 到账
+                              ↘ 7 天未核销 → 自动核销结算
+                              ↘ 拒绝核销 → 原路退回
+稻米从哪来 ──→ 充值入池（真实 Rice payment-intents）或 开发发米
 ```
 
-状态机：`待匹配 → 进行中 → 已提交 → 已完成`；旁支 `已取消`（仅待匹配可取消）、`纠纷中`（被驳回 2 次后可发起，运营裁定）。
+**为什么稻米要托管**：xjdao 只开放了"收"（用户 → 应用钱包），没有"发"。
+所以平台做托管方：真实稻米只进不出，站内账本记账，兑换先冻结、核销才付给提供方。
+「稻米不可提现、只能换权益」这条原则，让"只进不出"在业务上自洽。
 
 ---
 
-## 3. 稻米账本（这一层比功能重要）
-
-xjdao 开放的支付接口只能**收**稻米（用户 → 应用钱包），没有反向发放；
-但任务要「冻结 → 结算给另一个人 → 退回」，全是用户之间的流转。
-
-所以平台做成**托管方**：
-
-```
-真实层：用户 ──充值──> 应用钱包（只进不出）
-账本层：余额 = 流水之和；冻结 / 结算 / 兑换 / 退回 全在账本内完成
-```
-
-- 运营发「种子稻米」不需要真实转账——池子里已经有米，只是记账发给用户。
-- 「稻米不可提现、只能换权益」这条产品原则，让「只进不出」在业务上自洽。
-- xjdao 将来开放发放接口，只需把出账那一步接上真实转账，账本模型不动。
-
-实现：
+## 3. 稻米账本
 
 ```
 rice_entries(user_id, kind, available_delta, frozen_delta, ref_type, ref_id, idem_key UNIQUE)
-可用 = Σ available_delta     冻结 = Σ frozen_delta
+可用 = Σ available_delta     托管中 = Σ frozen_delta
 ```
 
-| 动作 | 用户 | 对方 |
+| 动作 | 用户 | 提供方 |
 | --- | --- | --- |
-| 发布冻结 | 可用 −N，冻结 +N | — |
-| 见证通过 | 冻结 −N | 可用 +N |
-| 取消/退回 | 可用 +N，冻结 −N | — |
-| 兑换权益 | 可用 −N，冻结 +N（托管） | 核销时才 +N |
-| 权益退回 | 可用 +N，冻结 −N | — |
+| 兑换权益 | 可用 −N，冻结 +N | — |
+| 核销 | 冻结 −N | 可用 +N |
+| 拒绝 / 退回 | 可用 +N，冻结 −N | — |
+| 充值入池 | 可用 +N（经服务端查单核验） | — |
 
-`idem_key` 唯一约束保证重复提交不重复发放；余额永远由流水算出。
+`idem_key` 唯一约束兜住重复提交；余额永远由流水算出，不单独存字段。
 
 ---
 
@@ -82,74 +72,39 @@ rice_entries(user_id, kind, available_delta, frozen_delta, ref_type, ref_id, ide
 
 | 能力 | 用法 | 边界 |
 | --- | --- | --- |
-| 登录 | OAuth2 授权码 + PKCE S256，服务端换码取 `/oauth/userinfo` 的 `sub` | 换码**无 id_token**；scope 只有 `openid profile wallet token:read` |
-| 收稻米 | `POST /v1/payment-intents` + 查单，用于「充值入池」 | 金额必须是**整数字符串**；订单 30 分钟；付款页**不自动回跳** |
-| 分享广场 | 生成 ≤300 字文本 + 打开 `/compose` | 无预填、无发布回调，第三方拿不到发帖结果 |
+| 登录 | OAuth2 + PKCE S256，服务端换码取 `sub` | 换码**无 id_token**；scope 只有 `openid profile wallet token:read` |
+| 收稻米 | `POST /v1/payment-intents` + 查单 | 金额必须是**整数字符串**；30 分钟过期；付款页**不自动回跳** |
+| 分享广场 | ≤300 字文本 + 打开 `/compose` | 无预填、无发布回调，第三方拿不到发帖结果 |
 
-登录要点（`apps/api/src/routes/auth.ts`）：
+登录要点（`routes/auth.ts`）：同意页走 `https://www.semi.im/oauth/authorize`（**不要**用 discovery 里的
+`authorization_endpoint`）；token/userinfo 走 `https://api.semi.im`；`redirect_uri` 三处逐字一致；授权码 60 秒一次性。
 
-- 浏览器同意页走 `https://www.semi.im/oauth/authorize`，**不要**用 discovery 里的 `authorization_endpoint`。
-- token / userinfo 走 `https://api.semi.im/oauth/token`、`/oauth/userinfo`。
-- `redirect_uri` 注册 / 授权 / 换码三处逐字一致；授权码 60 秒一次性。
-- 信任分：`XJDAO_TRUST_FIELD` 配字段名，平台返回才存；留空或没返回就显示「未开放」，本地绝不自算。
-
-支付要点：
-
-- 先落库再调 Rice；超时用同一 `external_order_id` 重试。
-- `checkout_url` 校验 origin + `/point-checkout/` 前缀。
-- 回跳只定位订单；服务端查单后五项核对（id / external_order_id / point_id / amount / transaction_id）。
-- 幂等靠 `payment_attempts.rice_transaction_id`、`rice_entries.idem_key` 唯一约束。
-- 用户不点返回也没关系：`jobs.ts` 每分钟兜底查单。
+支付要点（`routes/wallet.ts`）：先落库再调 Rice；`checkout_url` 校验 origin + `/point-checkout/`；回跳只定位订单，
+服务端查单后五项核对（id / external_order_id / point_id / amount / transaction_id）；`jobs.ts` 每分钟兜底查单。
 
 ---
 
-## 4.5 智能体（可选，不阻塞主流程）
+## 5. 智能体（Hermes）
 
 `apps/api/src/ai.ts` 把两件事交给 Hermes profile `shijian`：
 
 | 接口 | 用途 |
 | --- | --- |
-| `POST /api/ai/card` | 自然语言 → 时鉴卡草稿（nickname / bio / skills / slots / area / missing / reply） |
-| `POST /api/ai/recommend` | 从当前待匹配任务里挑 Top5，附技能/时间/距离依据 |
+| `POST /api/ai/record` | 一句话 → 80–160 字实践记录 + 2–4 个标签 |
+| `POST /api/ai/card` | 一句话 → 时鉴卡草稿（昵称/简介/技能/时段/区域/缺项） |
 | `GET /api/ai/health` | 探活，返回走的是 api 还是 cli |
-
-三种模式（`.env`）：
 
 ```dotenv
 HERMES_MODE=auto        # auto | api | cli | off
 HERMES_PROFILE=shijian
-HERMES_BIN=/Users/andy/.hermes/hermes-agent/.hermes/bin/hermes
+HERMES_BIN=/path/to/hermes
 HERMES_BASE_URL=http://127.0.0.1:8646
-HERMES_API_KEY=<profile 自己的 key>
+HERMES_API_KEY=<该 profile 的 API_SERVER_KEY>
 HERMES_MODEL=deepseek-v4-flash
 ```
 
-`auto` 先打 OpenAI 兼容端点，失败则回落到 `hermes -p shijian -z`，再失败则用规则抽取/规则排序。
-**AI 永远不写库**：返回的是草稿，用户在界面上确认后才走普通接口落库。
-
-## 5. 数据模型
-
-```
-users            账户（(xjdao_issuer, xjdao_sub) 唯一，信任分缓存位）
-sessions         本地会话
-login_attempts   PKCE state / verifier（10 分钟）
-
-tasks            任务（reject_count、witness_deadline、accepted_by）
-applications     申请（(task_id, applicant_id) 唯一）
-submissions      提交（照片 + sha256 + 序号）
-escrows          托管（task_id 唯一：held / released / refunded）
-task_events      全链路事件
-
-rights           权益
-redemptions      兑换（code 唯一：paid / redeemed / rejected）
-rice_entries     稻米流水（idem_key 唯一）
-payment_attempts 支付尝试
-seed_grants      种子发放（单次 / 每日上限）
-disputes         纠纷
-notifications    站内通知
-uploads          照片（url + sha256）
-share_events     分享埋点
-```
+`auto` 先打 OpenAI 兼容端点，失败回落 `hermes -p shijian -z`，再失败用规则抽取。
+**AI 永远不写库**：返回草稿，用户确认后走普通接口落库。规则见 profile 的 `SOUL.md`（不承诺收益、不编造、不计算信任分）。
 
 ---
 
@@ -157,27 +112,44 @@ share_events     分享埋点
 
 | 路由 | 内容 |
 | --- | --- |
-| `/` | 推荐任务（距离 40 / 技能 30 / 时间 20 / 信任分 10）+ 我的稻米 |
-| `/tasks/new` | 发布（校验余额 → 冻结） |
-| `/tasks/:id` | 申请 / 选人 / 提交成果 / 见证 / 纠纷 |
+| `/` | 首页：主张 + 最新 4 条记录 + 4 个权益 + 三步说明 |
+| `/chain` | 实践链：统计 + 记一笔（照片/地点/AI 帮我写）+ 按天时间轴 + 互鉴 |
 | `/rights` | 权益市场 / 我提供的（核销码）/ 我的兑换 |
 | `/rights/new` | 提供权益 |
-| `/wallet` | 余额、冻结、本月收支、流水、充值 |
-| `/me` | 资料、稻米卡、我的任务三 tab、荣誉墙、规则 |
-| `/admin` | 任务看板 / 稻米看板 / 种子发放 / 纠纷裁定 / 异常预警 |
+| `/wallet` | 余额、托管中、本月收支、流水、充值 |
+| `/me` | 资料内联编辑、稻米卡、我的记录、我的票根、规则 |
+| `/login` | xjdao 登录 + 开发登录 |
 
-移动端底部 tab bar，桌面端顶部导航，一套代码。本期不做小程序。
+移动端底部 tab，桌面端顶部导航，一套代码。本期不做小程序。
 
 ---
 
-## 7. 部署
+## 7. 数据模型
 
-```bash
-pnpm build                     # 构建到 apps/web/dist
-NODE_ENV=production pnpm start # API 同源托管前端
+```
+users            账户（(xjdao_issuer, xjdao_sub) 唯一）
+sessions         本地会话
+login_attempts   PKCE state / verifier
+records          实践记录（photos_json, tags_json, hash, created_at）
+record_witness   互鉴（(record_id, user_id) 唯一）
+rights           权益
+redemptions      兑换（code 唯一：paid / redeemed / rejected）
+rice_entries     稻米流水（idem_key 唯一）
+payment_attempts 充值支付尝试
+uploads          照片（url + sha256）
+share_events     分享埋点
+notifications    站内通知
+（以及默认关闭的 tasks / applications / submissions / escrows / disputes / task_events）
 ```
 
-生产必须配置：
+---
+
+## 8. 部署
+
+```bash
+pnpm build                     # apps/web/dist
+NODE_ENV=production pnpm start # API 同源托管前端
+```
 
 ```dotenv
 NODE_ENV=production
@@ -185,11 +157,9 @@ APP_ORIGIN=https://your-domain.com
 SESSION_SECRET=<32B random>
 DEV_LOGIN=0
 RICE_MOCK=0
-
 XJDAO_CLIENT_ID=…
 XJDAO_CLIENT_SECRET=…
 XJDAO_REDIRECT_URI=https://your-domain.com/auth/xjdao/callback
-
 RICE_PAYMENT_KEY=…
 RICE_POINT_ID=…
 RICE_PAYEE_ACCOUNT_ID=…
@@ -197,28 +167,17 @@ MERCHANT_RETURN_URL=https://your-domain.com/rice/return
 ```
 
 三个地址一次定死：`XJDAO_REDIRECT_URI`、`MERCHANT_RETURN_URL`、`APP_ORIGIN`。
-
-演示注意：**付款人不能是收款账号本人**——准备两个账号（A 注册应用收款，B 有稻米余额付款）。
-
----
-
-## 8. 已知边界（平台没开放，不是 bug）
-
-- 只能收稻米不能发稻米 → 托管池 + 站内账本（§3）。
-- 无 webhook / 退款 / 取消 / 订单列表 → 查单 + 定时兜底。
-- 广场无预填、无发布回调 → 只复制文本，UI 不写「已发布」。
-- 信任分字段未确认 → 显示「未开放」，推荐里那 10% 摊给其余三项。
-- 纠纷只做两选一裁定（发放 / 退回），不做部分发放与 SLA 计时。
-- 通知只落表，未做推送与红点。
+演示注意：**付款人不能是收款账号本人**。
 
 ---
 
 ## 9. 验收
 
-`node scripts/smoke.mjs` —— 27/27 全绿，覆盖：
+`node scripts/smoke.mjs` → 21/21：
 
 ```
-登录 → 种子稻米 → 发布冻结 → 自接拦截 → 申请 → 确认 → 上传(sha256) → 提交
-→ 见证 → 结算 → 重复见证拦截 → 提供权益 → 兑换(托管) → 越权核销拦截
-→ 核销到账 → 重复核销拦截 → 分享文本 ≤300 → 全链路追踪 → 充值建单 → 未登录拦截
+登录 → 发米 → 提供权益 → 不能兑换自己的 → 余额不足被拒 → 兑换（托管）
+→ 非提供方核销 403 → 提供方核销 → 到账 → 重复核销 409
+→ 写记录（hash 64）→ 不能自证 403 → 他人互鉴 → 重复互鉴 409
+→ 实践链统计 → 分享 ≤300 → 充值建单 → 智能体探活 → 未登录 401
 ```

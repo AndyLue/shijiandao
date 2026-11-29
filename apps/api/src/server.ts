@@ -13,6 +13,7 @@ import { adminRoutes } from './routes/admin.ts'
 import { shareRoutes } from './routes/share.ts'
 import { uploadRoutes } from './routes/uploads.ts'
 import { aiRoutes } from './ai.ts'
+import { recordRoutes } from './routes/records.ts'
 import { buildShareText, TASK_STATUS } from './shared.ts'
 
 const app = Fastify({
@@ -79,11 +80,12 @@ app.get('/healthz', async () => ({
 }))
 
 await app.register(authRoutes)
-await app.register(taskRoutes)
+if (config.modules.tasks) await app.register(taskRoutes)
 await app.register(rightsRoutes)
 await app.register(walletRoutes)
-await app.register(adminRoutes)
+if (config.modules.admin) await app.register(adminRoutes)
 await app.register(shareRoutes)
+await app.register(recordRoutes)
 await app.register(uploadRoutes)
 await app.register(aiRoutes)
 

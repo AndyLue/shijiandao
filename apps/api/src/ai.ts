@@ -169,6 +169,39 @@ export async function aiRoutes(app: FastifyInstance) {
     return { ok: true, data: { card: rulesCard(text), source: 'rules' } }
   })
 
+  app.post('/api/ai/record', async (req) => {
+    const text = String((req.body ?? {}).text ?? '').slice(0, 500).trim()
+    const place = String((req.body ?? {}).place ?? '').slice(0, 40)
+    if (!text) return { ok: true, data: { note: '', tags: [], reply: '先说一句你做了什么。', source: 'rules' } }
+
+    const prompt = [
+      '你是时鉴 DAO 的记录助手。把用户这一句话，写成一条可公开的实践记录。',
+      '只输出 JSON：{"note":"80到160字，第一人称，具体，不夸张","tags":["2到4个短标签"],"reply":"<=30字的一句话"}',
+      '规则：不承诺收益，不编造没提到的细节，不写广告腔。',
+      place ? `地点：${place}` : '',
+      `用户说：${text}`,
+    ].filter(Boolean).join('\n')
+
+    const r = await ask(prompt)
+    const parsed = r ? extractJson(r.text) : null
+    if (parsed?.note) {
+      return {
+        ok: true,
+        data: {
+          note: String(parsed.note).slice(0, 400),
+          tags: Array.isArray(parsed.tags) ? parsed.tags.slice(0, 4).map((t: any) => String(t).slice(0, 8)) : [],
+          reply: String(parsed.reply ?? '').slice(0, 40),
+          source: r!.source,
+        },
+      }
+    }
+    const tags = SKILL_WORDS.filter(([re]) => re.test(text)).map(([, s]) => s).slice(0, 3)
+    return {
+      ok: true,
+      data: { note: text.slice(0, 200), tags, reply: '先按原话记下，缺细节再补。', source: 'rules' },
+    }
+  })
+
   app.post('/api/ai/recommend', async (req, reply) => {
     const me = currentUser(req)
     if (!me) return reply.code(401).send({ ok: false, error: { code: 'UNAUTHORIZED', message: '请先登录' } })

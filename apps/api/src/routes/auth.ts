@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
 import { config, xjdaoReady } from '../config.ts'
 import { db, iso, nowIso } from '../db.ts'
+import { balance, seedRice } from '../ledger.ts'
 import {
   clearSessionCookie, createSession, currentUser, safeRedirect, setSessionCookie, upsertUser,
 } from '../session.ts'
@@ -155,6 +156,23 @@ export async function authRoutes(app: FastifyInstance) {
     setSessionCookie(reply, token)
     const row = db.prepare('SELECT * FROM users WHERE id = ?').get(uid) as any
     return { ok: true, data: { token, user: publicUser(row) } }
+  })
+
+  /** 开发用发米：仅 DEV_LOGIN=1 存在，用于演示与测试；生产环境不注册 */
+  app.post('/api/dev/seed', async (req, reply) => {
+    if (!config.devLogin) return reply.code(404).send({ ok: false, error: { code: 'NOT_FOUND', message: '未开放' } })
+    const me = currentUser(req)
+    if (!me) return reply.code(401).send({ ok: false, error: { code: 'UNAUTHORIZED', message: '请先登录' } })
+    const b = (req.body ?? {}) as any
+    const handle = String(b.handle ?? me.handle ?? '').trim()
+    const amount = Number(b.amount)
+    if (!Number.isInteger(amount) || amount <= 0) {
+      return reply.code(422).send({ ok: false, error: { code: 'INVALID_INPUT', message: '数量必须是正整数' } })
+    }
+    const target = db.prepare('SELECT * FROM users WHERE handle = ?').get(handle) as any
+    if (!target) return reply.code(404).send({ ok: false, error: { code: 'NOT_FOUND', message: '账户不存在' } })
+    const bal = seedRice(target.id, amount, me.id)
+    return { ok: true, data: { handle: target.handle, amount: String(amount), balance: String(bal.available) } }
   })
 
   app.post('/api/auth/logout', async (req, reply) => {

@@ -201,6 +201,27 @@ CREATE TABLE IF NOT EXISTS notifications (
 );
 CREATE INDEX IF NOT EXISTS ix_notif_user ON notifications(user_id, created_at DESC);
 
+CREATE TABLE IF NOT EXISTS records (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  note TEXT NOT NULL,
+  photos_json TEXT NOT NULL DEFAULT '[]',
+  place TEXT,
+  tags_json TEXT NOT NULL DEFAULT '[]',
+  hash TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_records_user ON records(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS ix_records_time ON records(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS record_witness (
+  id TEXT PRIMARY KEY,
+  record_id TEXT NOT NULL REFERENCES records(id),
+  user_id TEXT NOT NULL REFERENCES users(id),
+  created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_witness ON record_witness(record_id, user_id);
+
 CREATE TABLE IF NOT EXISTS uploads (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,

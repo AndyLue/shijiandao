@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * 演示数据：造三个账户 + 种子稻米 + 几个任务与权益。
+ * 演示数据：账户 + 权益 + 实践记录 + 互鉴。
  *   node scripts/demo.mjs
- * 需要先启动 API（pnpm dev:api）。
+ * 需要 API 已启动（DEV_LOGIN=1）。
  */
 const BASE = process.env.BASE || 'http://localhost:8788'
 
@@ -12,16 +12,12 @@ function client() {
     async call(method, path, body) {
       const res = await fetch(BASE + path, {
         method,
-        headers: {
-          'content-type': 'application/json',
-          ...(jar.size ? { cookie: [...jar].map(([k, v]) => `${k}=${v}`).join('; ') } : {}),
-        },
+        headers: { 'content-type': 'application/json', ...(jar.size ? { cookie: [...jar].map(([k, v]) => `${k}=${v}`).join('; ') } : {}) },
         body: body === undefined ? undefined : JSON.stringify(body),
         redirect: 'manual',
       })
-      const raw = res.headers.getSetCookie?.() ?? []
-      for (const c of raw) {
-        const [pair] = c.split(';'); const i = pair.indexOf('=')
+      for (const raw of res.headers.getSetCookie?.() ?? []) {
+        const [pair] = raw.split(';'); const i = pair.indexOf('=')
         if (i > 0) jar.set(pair.slice(0, i), pair.slice(i + 1))
       }
       const text = await res.text()
@@ -32,61 +28,63 @@ function client() {
   }
 }
 
-async function login(handle) {
+const login = async (h) => {
   const c = client()
-  const r = await c.call('POST', '/api/auth/dev-login', { handle })
-  if (r.status !== 200) throw new Error(`登录失败 ${handle}: ${r.text}`)
+  const r = await c.call('POST', '/api/auth/dev-login', { handle: h })
+  if (r.status !== 200) throw new Error(`登录失败 ${h}: ${r.text}`)
   return c
 }
 
-const admin = await login('admin')
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+const photo = (n) => 'data:image/jpeg;base64,' + readFileSync(join(HERE, 'demo-assets', `p${n}.jpg`)).toString('base64')
+
 const alice = await login('alice')
 const bob = await login('bob')
 const carol = await login('carol')
-console.log('账户就绪：admin / alice / bob / carol')
+console.log('账户就绪：alice / bob / carol')
 
-for (const [h, n] of [['alice', '300'], ['bob', '120'], ['carol', '80']]) {
-  const r = await admin.call('POST', '/api/admin/seed', { handle: h, amount: Number(n) })
-  console.log(`种子稻米 ${h} ${n} ->`, r.status === 200 ? r.json.data.balance : r.text)
-}
-
-const tasks = [
-  {
-    title: '拍一组村口老屋的晨光照片',
-    description: '需要早上 7 点前后光线，拍 8 张老屋立面与屋脊细节，附一段 100 字以内的说明。照片要原图，不要滤镜。',
-    skills: ['摄影'], area: '浙江松阳', rewardGrains: '40',
-  },
-  {
-    title: '帮村里的红糖坊写一段产品文案',
-    description: '工坊今年冬至开锅，需要一段 200 字左右的介绍，用于包装和朋友圈。要有工艺细节，不要空话。',
-    skills: ['文案'], area: '浙江松阳', rewardGrains: '25',
-  },
-  {
-    title: '周末带三个孩子做一次竹编',
-    description: '两小时，教最基础的十字编，材料我们准备。孩子 7-10 岁，需要有耐心。',
-    skills: ['手艺', '带孩子'], area: '浙江临安', rewardGrains: '60',
-  },
-]
-
-for (const t of tasks) {
-  const r = await alice.call('POST', '/api/tasks', { ...t, startAt: '2026-12-06', endAt: '2026-12-08' })
-  console.log(`发布「${t.title}」 ->`, r.status === 201 ? r.json.data.id : r.text)
+for (const [h, n] of [['alice', '300'], ['bob', '150'], ['carol', '80']]) {
+  const r = await alice.call('POST', '/api/dev/seed', { handle: h, amount: Number(n) })
+  console.log(`发米 ${h} ${n} ->`, r.status === 200 ? r.json.data.balance : r.text)
 }
 
 const rights = [
   { title: '陈家铺老屋住宿一晚', type: 'stay', priceGrains: '80', validUntil: '2027-03-31', usageNote: '一晚含早粥，需提前三天预约，节假日不可用。', location: '浙江松阳' },
-  { title: '沙溪周五市集半日向导', type: 'skill', priceGrains: '30', validUntil: '2027-06-30', usageNote: '周五上午 9 点在戏台旁集合，雨天照常。', location: '云南大理' },
+  { title: '沙溪周五市集半日向导', type: 'skill', priceGrains: '30', validUntil: '2027-06-30', usageNote: '周五上午 9 点戏台旁集合，雨天照常。', location: '云南大理' },
+  { title: '天目山冷榨茶油 500ml', type: 'goods', priceGrains: '45', validUntil: '2027-06-30', usageNote: '核销后 48 小时内寄出，包邮。', location: '浙江临安' },
 ]
 for (const r of rights) {
   const res = await alice.call('POST', '/api/rights', r)
-  console.log(`权益「${r.title}」 ->`, res.status === 201 ? res.json.data.id : res.text)
+  console.log(`权益「${r.title}」 ->`, res.status === 201 ? 'ok' : res.text)
 }
 
-// bob 申请第一个任务
-const list = await bob.call('GET', '/api/tasks?scope=open')
-const first = list.json?.data?.[0]
-if (first) {
-  const r = await bob.call('POST', `/api/tasks/${first.id}/apply`, { message: '我就在松阳，早上有空，相机是富士。' })
-  console.log('bob 申请 ->', r.status === 200 ? 'ok' : r.text)
+// 实践记录：alice 两条、bob 一条
+const notes = [
+  '在陈家铺守了一锅红糖，从榨汁到起沙三个小时，老师傅说火候看泡沫的颜色。拍了灶台和起沙的两张。',
+  '把晒秋的竹匾重新刷了一遍桐油，晾在屋檐下。风大，压了两块石头。',
+]
+let photoIdx = 1
+for (const note of notes) {
+  const up = await alice.call('POST', '/api/uploads', { dataUrl: photo(photoIdx++) })
+  const r = await alice.call('POST', '/api/records', { note, photos: [up.json.data.url], place: '浙江松阳', tags: ['手艺', '村里日常'] })
+  console.log('记录 ->', r.status === 201 ? r.json.data.hash.slice(0, 12) : r.text)
 }
-console.log('\n完成。用 alice / bob / carol / admin 登录体验。')
+
+const upBob = await bob.call('POST', '/api/uploads', { dataUrl: photo(3) })
+const bobRec = await bob.call('POST', '/api/records', {
+  note: '带三个孩子编了一下午竹篮，最小的那个编反了三次，最后自己笑出声。', photos: [upBob.json.data.url], place: '浙江临安', tags: ['竹编'],
+})
+console.log('bob 记录 ->', bobRec.status === 201 ? 'ok' : bobRec.text)
+
+// 互相见证
+const feed = await carol.call('GET', '/api/records')
+for (const rec of (feed.json?.data ?? []).slice(0, 2)) {
+  const r = await carol.call('POST', `/api/records/${rec.id}/witness`)
+  console.log(`carol 互鉴「${rec.note.slice(0, 10)}…」 ->`, r.status === 200 ? `count=${r.json.data.witnessCount}` : r.text)
+}
+
+console.log('\n完成。用 alice / bob / carol 登录体验。')

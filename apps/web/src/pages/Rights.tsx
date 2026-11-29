@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, type Redemption, type Right } from '../lib/api.ts'
 import { useAuth } from '../lib/auth.tsx'
-import { Empty, Money, Trust } from '../components/Bits.tsx'
+import { Empty, Money } from '../components/Bits.tsx'
 
 const TYPE: Record<string, string> = { stay: '住宿', meal: '餐食', skill: '技能', goods: '物品', other: '其他' }
 const RSTATUS: Record<string, string> = { paid: '待核销', redeemed: '已核销', rejected: '已退回' }
@@ -80,7 +80,7 @@ export default function Rights() {
                 <h3>{r.title}</h3>
                 <p className="muted small">{r.usageNote || '提供方未填写使用说明'}</p>
                 <div className="row between right-foot">
-                  <span className="muted small">{r.provider.nickname} <Trust score={r.provider.trustScore} /></span>
+                  <span className="muted small">{r.provider.nickname}</span>
                   <button className="btn btn-sm" onClick={() => redeem(r)} disabled={!user || r.provider.id === user?.id}>
                     {r.provider.id === user?.id ? '自己的权益' : user ? '兑换' : '登录后兑换'}
                   </button>

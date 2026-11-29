@@ -33,6 +33,12 @@ export const config = {
     orderTtlMs: 30 * 60 * 1000,
   },
 
+  /** 本期不建设：任务体系 / 运营后台，代码保留但默认不挂载 */
+  modules: {
+    tasks: str(env.ENABLE_TASKS, '0') === '1',
+    admin: str(env.ENABLE_ADMIN, '0') === '1',
+  },
+
   hermes: {
     /** auto | api | cli | off */
     mode: str(env.HERMES_MODE, 'auto'),
