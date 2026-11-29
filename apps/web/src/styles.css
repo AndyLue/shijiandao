@@ -344,3 +344,7 @@ textarea { resize: vertical; line-height: 1.65; }
 .timeline::before { content: ''; position: absolute; left: 5px; top: 6px; bottom: 6px; width: 1px; background: var(--line-soft); }
 .tl-item { position: relative; margin-bottom: 14px; }
 .tl-dot { position: absolute; left: -25px; top: 20px; width: 9px; height: 9px; border-radius: 50%; background: var(--seal); box-shadow: 0 0 0 3px #fffdf8; }
+
+@media (min-width: 900px) {
+  .detail-grid { grid-template-columns: minmax(0, 1fr) 320px; gap: 40px; align-items: start; }
+}

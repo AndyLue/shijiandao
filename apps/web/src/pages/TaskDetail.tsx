@@ -100,6 +100,12 @@ export default function TaskDetail() {
         <aside className="side">
           <section className="panel">
             <span className="eyebrow">操作</span>
+            {!user && (
+              <div className="stack">
+                <p className="muted small">登录后才能抢单或购买。</p>
+                <Link className="btn" to={`/login?next=/tasks/${t.id}`}>去登录</Link>
+              </div>
+            )}
 
             {t.canClaim && (
               <div className="stack">
