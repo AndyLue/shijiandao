@@ -3,7 +3,9 @@ import { mkdirSync } from 'node:fs'
 import { config } from './config.ts'
 
 mkdirSync(config.dataDir, { recursive: true })
-export const db = new DatabaseSync(new URL('../data/app.db', import.meta.url).pathname)
+// Test suites may use an isolated database, never the application's real data.
+export const db = new DatabaseSync(process.env.NODE_ENV === 'test' && process.env.SJ_DB_PATH
+  ? process.env.SJ_DB_PATH : new URL('../data/app.db', import.meta.url).pathname)
 
 db.exec(`
 PRAGMA journal_mode = WAL;
@@ -283,6 +285,27 @@ CREATE TABLE IF NOT EXISTS records (
 CREATE INDEX IF NOT EXISTS ix_records_user ON records(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS ix_records_time ON records(created_at DESC);
 
+CREATE TABLE IF NOT EXISTS activities (
+  id TEXT PRIMARY KEY,
+  organizer_id TEXT NOT NULL REFERENCES users(id),
+  title TEXT NOT NULL,
+  description TEXT NOT NULL,
+  start_at TEXT NOT NULL,
+  end_at TEXT,
+  location TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS activity_registrations (
+  id TEXT PRIMARY KEY,
+  activity_id TEXT NOT NULL REFERENCES activities(id),
+  user_id TEXT NOT NULL REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  confirmed_at TEXT,
+  record_id TEXT UNIQUE REFERENCES records(id),
+  UNIQUE(activity_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS ix_activity_registrations_activity ON activity_registrations(activity_id);
+
 CREATE TABLE IF NOT EXISTS record_witness (
   id TEXT PRIMARY KEY,
   record_id TEXT NOT NULL REFERENCES records(id),
@@ -324,6 +347,13 @@ CREATE TABLE IF NOT EXISTS share_events (
 // 轻量迁移：老库补列（SQLite 不支持 ADD COLUMN IF NOT EXISTS）
 for (const ddl of [
   'ALTER TABLE tasks ADD COLUMN cover_url TEXT',
+  'ALTER TABLE tasks ADD COLUMN lng REAL',
+  'ALTER TABLE tasks ADD COLUMN lat REAL',
+  'ALTER TABLE tasks ADD COLUMN geo_source TEXT',
+  'ALTER TABLE activities ADD COLUMN end_at TEXT',
+  'ALTER TABLE activities ADD COLUMN lng REAL',
+  'ALTER TABLE activities ADD COLUMN lat REAL',
+  'ALTER TABLE activities ADD COLUMN geo_source TEXT',
 ]) {
   try { db.exec(ddl) } catch { /* 已存在 */ }
 }

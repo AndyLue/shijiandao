@@ -1,6 +1,6 @@
 # 时鉴 DAO Android 安装包
 
-包名：`net.xjdao.shijiandao`，版本 1.0.0（versionCode 1），minSdk 23 / targetSdk 33。
+包名：`net.xjdao.shijiandao`，版本 1.0.2（versionCode 3），minSdk 23 / targetSdk 33。
 
 ## 构建
 
@@ -10,7 +10,7 @@
 ./build.sh
 ```
 
-产物：`build/shijiandao-1.0.0.apk`，已用 `keystore.jks` 签名并 zipalign。
+产物：`build/shijiandao-1.0.2.apk`，使用原签名并 zipalign。冷启动使用原型的初始帧和文字帧，约 5 秒后进入页面；可点「跳过/进入」，网络较慢时最多等待约 8 秒。
 
 ## 说明
 

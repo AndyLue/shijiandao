@@ -6,9 +6,20 @@ import {
   clearSessionCookie, createSession, currentUser, safeRedirect, setSessionCookie, upsertUser,
 } from '../session.ts'
 
+export function displayName(nickname: string | null | undefined, handle: string | null | undefined): string {
+  const n = String(nickname ?? '').trim()
+  const h = String(handle ?? '').trim()
+  if (n && n !== h) return n
+  if (h) {
+    const first = h.split('.')[0].trim()
+    if (first) return first
+  }
+  return n || h || '新朋友'
+}
+
 export function publicUser(u: any) {
   return {
-    id: u.id, handle: u.handle ?? null, nickname: u.nickname ?? u.handle ?? '新朋友',
+    id: u.id, handle: u.handle ?? null, nickname: displayName(u.nickname, u.handle),
     bio: u.bio ?? '', skills: JSON.parse(u.skills_json || '[]'),
     slots: JSON.parse(u.slots_json || '[]'), area: u.area ?? '',
     trustScore: u.trust_score ?? null, trustLevel: u.trust_level ?? null,
@@ -40,6 +51,11 @@ export async function authRoutes(app: FastifyInstance) {
       },
       composeUrl: config.composeUrl,
       trustAvailable: !!config.xjdao.trustField,
+      amap: {
+        enabled: Boolean(config.amap.jsKey),
+        key: config.amap.jsKey || null,
+        securityCode: config.amap.securityCode || null,
+      },
       rules: config.rules,
     },
   }))
@@ -142,7 +158,7 @@ export async function authRoutes(app: FastifyInstance) {
       const uid = upsertUser({
         issuer: config.xjdao.issuer, sub,
         handle: info.handle ?? null,
-        nickname: info.nickname ?? info.name ?? info.handle ?? null,
+        nickname: displayName(info.nickname ?? info.name ?? null, info.handle ?? null),
         trustScore, trustLevel, badge: info.badge ?? info.verified_type ?? null,
       })
       // 存下访问令牌，供「直接发帖」使用（scope 必须含 posts:write）

@@ -13,7 +13,9 @@ import { aiRoutes } from './ai.ts'
 import { agentRoutes } from './routes/agent.ts'
 import { chatRoutes } from './routes/chat.ts'
 import { taskRoutes } from './routes/tasks.ts'
-import { recordRoutes } from './routes/records.ts'
+import { activityRoutes } from './routes/activities.ts'
+import { geoRoutes } from './routes/geo.ts'
+import { recordRoutes, privateActivityShareGuard } from './routes/records.ts'
 import { paymentRoutes, startPaymentReconcile } from './routes/payments.ts'
 import { buildShareText } from './shared.ts'
 
@@ -21,6 +23,7 @@ if (config.rice.missingKey) {
   console.warn('[rice] RICE_MOCK 未开启，但没有 RICE_PAYMENT_KEY —— 已回退到本地假收银台，钱不会动')
 }
 const app = Fastify({
+  bodyLimit: 32 * 1024 * 1024, // 20MB 图片的 base64 JSON 约 27MB
   logger: {
     level: config.nodeEnv === 'production' ? 'info' : 'warn',
     redact: ['req.headers.authorization', 'req.headers.cookie', 'res.headers["set-cookie"]'],
@@ -95,11 +98,14 @@ app.addHook('onRequest', async (req, reply) => {
   return reply.code(303).header('location', `/rice/return?rice_order_id=${encodeURIComponent(q.rice_order_id)}`).send()
 })
 
+await privateActivityShareGuard(app)
 await app.register(authRoutes)
 await app.register(shareRoutes)
 await app.register(publishRoutes)
 await app.register(adminRoutes)
 await app.register(taskRoutes)
+await app.register(activityRoutes)
+await app.register(geoRoutes)
 await app.register(agentRoutes)
 await app.register(chatRoutes)
 await app.register(recordRoutes)
@@ -205,6 +211,7 @@ const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png',
   '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif',
+  '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.ogv': 'video/ogg',
   '.ico': 'image/x-icon', '.json': 'application/json', '.woff2': 'font/woff2',
 }
 
@@ -212,7 +219,26 @@ app.get('/uploads/*', async (req, reply) => {
   const p = decodeURIComponent((req.url ?? '').split('?')[0]).replace(/^\/uploads\//, '')
   const file = join(uploadsDir, normalize(p).replace(/^(\.\.[/\\])+/, ''))
   if (!existsSync(file)) return reply.code(404).send('not found')
-  reply.type(MIME[extname(file)] ?? 'application/octet-stream')
+  const mime = MIME[extname(file).toLowerCase()] ?? 'application/octet-stream'
+  reply.type(mime)
+  if (mime.startsWith('video/')) {
+    const size = statSync(file).size
+    reply.header('accept-ranges', 'bytes')
+    const range = req.headers.range
+    if (range) {
+      const match = /^bytes=(\d*)-(\d*)$/.exec(range)
+      if (!match || (!match[1] && !match[2])) return reply.code(416).header('content-range', `bytes */${size}`).send()
+      const suffix = !match[1] ? Number(match[2]) : null
+      const start = suffix !== null ? Math.max(0, size - suffix) : Number(match[1])
+      const end = suffix !== null || !match[2] ? size - 1 : Math.min(Number(match[2]), size - 1)
+      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start > end || start >= size) {
+        return reply.code(416).header('content-range', `bytes */${size}`).send()
+      }
+      reply.code(206).header('content-range', `bytes ${start}-${end}/${size}`).header('content-length', end - start + 1)
+      return reply.send(createReadStream(file, { start, end }))
+    }
+    reply.header('content-length', size)
+  }
   return reply.send(createReadStream(file))
 })
 

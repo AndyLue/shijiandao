@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useOutletContext } from 'react-router-dom'
 import { api } from '../lib/api.ts'
 import { useAuth } from '../lib/auth.tsx'
 import { uploadImage } from '../lib/upload.ts'
@@ -119,6 +119,8 @@ function AssistantMessage({ m, copied, onCopy, onRetry }: {
 
 export default function Chat() {
   const { user, loading } = useAuth()
+  const setChatFullscreen = useOutletContext<(open: boolean) => void>()
+  const [chatOpen, setChatOpen] = useState(false)
   const [msgs, setMsgs] = useState<Msg[]>([{ id: 'hello', role: 'assistant', content: HELLO }])
   const [live, setLive] = useState<Live | null>(null)
   const [text, setText] = useState('')
@@ -134,8 +136,13 @@ export default function Chat() {
   const scrollRef = useRef<HTMLDivElement>(null)
   const atBottomRef = useRef(true)
 
-  const started = msgs.length > 1 || !!live
+  const started = chatOpen
   const active = !!live
+
+  useEffect(() => {
+    setChatFullscreen(chatOpen)
+    return () => setChatFullscreen(false)
+  }, [chatOpen, setChatFullscreen])
 
   function putLive(next: Live | null) {
     liveRef.current = next
@@ -251,6 +258,7 @@ export default function Chat() {
     const said = (content ?? text).trim()
     if (!said || liveRef.current) return
     if (!user) { setError('登录后才能对话'); return }
+    setChatOpen(true)
 
     const base = opts?.history ?? msgs
     const attachments = photos
@@ -399,6 +407,8 @@ export default function Chat() {
       )}
       <textarea
         rows={1}
+        autoFocus={sticky}
+        onFocus={() => { if (!sticky) setChatOpen(true) }}
         value={text}
         onChange={(e) => setText(e.target.value)}
         placeholder={!user ? '登录后开始…' : health?.enabled === false ? '智能体未接入，暂不能对话' : active ? '正在生成，可点右侧停止…' : '和时鉴聊聊…'}
@@ -479,7 +489,8 @@ export default function Chat() {
 
       <section className="sj-chat-main">
         <header className="sj-chat-head">
-          <button className="sj-back" type="button" onClick={reset}>← 新对话</button>
+          <button className="sj-back" type="button" onClick={() => setChatOpen(false)}>← 返回</button>
+          <button className="sj-back" type="button" onClick={reset}>新对话</button>
           <span className="sj-status">{health?.enabled ? '智能体已连接' : '智能体未连接'}</span>
         </header>
 

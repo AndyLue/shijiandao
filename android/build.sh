@@ -16,7 +16,7 @@ for f in "$AAPT2" "$D8" "$ZIPALIGN" "$APKSIGNER" "$PLATFORM"; do
   [ -e "$f" ] || { echo "缺少构建工具: $f"; exit 1; }
 done
 
-rm -rf build
+rm -rf build/gen build/classes build/dex
 mkdir -p build/gen build/classes build/dex
 
 echo "1/6 编译资源"
@@ -30,8 +30,8 @@ echo "2/6 链接清单"
   --java build/gen \
   --min-sdk-version 23 \
   --target-sdk-version 33 \
-  --version-code 1 \
-  --version-name 1.0.0 \
+  --version-code 3 \
+  --version-name 1.0.2 \
   build/res.zip
 
 echo "3/6 编译 Java"
@@ -68,9 +68,9 @@ KS_PASS="$PASS" "$APKSIGNER" sign \
   --ks-key-alias shijiandao \
   --ks-pass env:KS_PASS \
   --key-pass env:KS_PASS \
-  --out build/shijiandao-1.0.0.apk \
+  --out build/shijiandao-1.0.2.apk \
   build/app-aligned.apk
 
-"$APKSIGNER" verify --verbose --print-certs build/shijiandao-1.0.0.apk
+"$APKSIGNER" verify --verbose --print-certs build/shijiandao-1.0.2.apk
 echo
-ls -lh build/shijiandao-1.0.0.apk
+ls -lh build/shijiandao-1.0.2.apk

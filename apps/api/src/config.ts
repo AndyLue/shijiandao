@@ -74,6 +74,13 @@ export const config = {
 
   composeUrl: str(env.XJDAO_COMPOSE_URL, 'https://xjdao.net/compose'),
 
+  /** 高德地图：JS key 给浏览器，Web key 给服务端地名解析；安全密钥可选 */
+  amap: {
+    jsKey: str(env.AMAP_JS_KEY, str(env.AMAP_KEY)),
+    webKey: str(env.AMAP_WEB_KEY, str(env.AMAP_KEY)),
+    securityCode: str(env.AMAP_SECURITY_CODE),
+  },
+
   /** AI / 模型写链用的密钥；为空则关闭该入口 */
   agentKey: str(env.AGENT_KEY, ''),
 

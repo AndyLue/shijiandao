@@ -59,7 +59,7 @@ export async function createIntent(externalOrderId: string, amount: string, cred
     method: 'POST',
     body: JSON.stringify({ external_order_id: externalOrderId, amount }),
   }, credential)
-  if (!data?.id || !data?.checkout_url) throw new RiceError(502, 'rice_bad_response')
+  if (!data?.id) throw new RiceError(502, 'rice_bad_response')
   return data as RicePayment
 }
 

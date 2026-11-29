@@ -36,6 +36,7 @@ export interface AppConfig {
   appOrigin: string; devLogin: boolean; riceMock: boolean; xjdaoReady: boolean
   auth?: { provider: string; label: string; startPath: string; ready: boolean; frontendUrl: string; scope: string; redirectUri: string; missing: string[] }
   composeUrl: string; trustAvailable: boolean
+  amap?: { enabled: boolean; key: string | null; securityCode: string | null }
   rules: { witnessWindowMs: number; redemptionWindowMs: number; maxRejects: number; seedSingleLimit: number; seedDailyLimit: number }
 }
 
@@ -50,6 +51,7 @@ export interface Task {
   id: string; title: string; description: string; skills: string[]
   category: string | null
   startAt: string | null; endAt: string | null; area: string | null; address: string | null
+  lng?: number | null; lat?: number | null; geoSource?: 'map' | 'text' | 'failed' | null
   rewardGrains: string
   kind: 'task' | 'goods'
   stock: number | null
@@ -68,6 +70,17 @@ export interface Task {
   latestSubmission: null | { id: string; note: string; photos: string[]; hash: string; seq: number; createdAt: string }
   checkoutUrl?: string
   share?: { text: string; composeUrl: string; url: string }
+}
+
+export interface Activity {
+  id: string; title: string; description: string; startAt: string; endAt: string | null; location: string; createdAt: string
+  lng?: number | null; lat?: number | null; geoSource?: 'map' | 'text' | 'failed' | null
+  organizer: { id: string; nickname: string }; isOrganizer: boolean
+  registration: null | { id: string; confirmedAt: string | null }
+}
+
+export interface ActivityRegistration {
+  id: string; userId: string; handle: string | null; nickname: string; createdAt: string; confirmedAt: string | null
 }
 
 export interface Order {

@@ -3,10 +3,10 @@ import { config } from '../config.ts'
 import { db, nowIso, uid } from '../db.ts'
 import { matchCandidates } from '../match.ts'
 import { isCanonicalAmount } from '../shared.ts'
-import { payeeCredential, startPayment } from './payments.ts'
-import { assertCheckoutUrl, createIntent } from '../rice.ts'
+import { acceptTask, startPayment, taskCheckout } from './payments.ts'
 import { createRecord } from './records.ts'
-import { taskEvent, taskView } from './tasks.ts'
+import { rejectTask, taskEvent, taskView } from './tasks.ts'
+import { currentUser } from '../session.ts'
 
 /**
  * 机器接口：给 Hermes（或任何智能体）用。
@@ -112,7 +112,8 @@ export async function agentRoutes(app: FastifyInstance) {
     const published = db.prepare(`SELECT * FROM tasks WHERE publisher_id = ? ORDER BY created_at DESC LIMIT 20`).all(user.id) as any[]
     const claimed = db.prepare(`SELECT * FROM tasks WHERE accepted_by = ? ORDER BY created_at DESC LIMIT 20`).all(user.id) as any[]
     const orders = db.prepare(`SELECT o.*, t.title FROM orders o JOIN tasks t ON t.id = o.goods_id WHERE o.buyer_id = ? ORDER BY o.created_at DESC LIMIT 20`).all(user.id) as any[]
-    const chainCount = (db.prepare('SELECT COUNT(*) AS n FROM records WHERE user_id = ?').get(user.id) as any).n
+    const viewer = currentUser(req)
+    const chainCount = (db.prepare("SELECT COUNT(*) AS n FROM records WHERE user_id = ? AND ((source <> 'activity_private' AND NOT (source = 'activity' AND COALESCE(ref_type, '') = 'activity')) OR user_id = ?)").get(user.id, viewer?.id ?? '') as any).n
     return ok({
       handle: user.handle, nickname: user.nickname, payeeReady: !!user.payee_credential,
       published: published.map(brief), claimed: claimed.map(brief),
@@ -126,10 +127,14 @@ export async function agentRoutes(app: FastifyInstance) {
     if (error) return reply.code(401).send(error)
     const q = req.query as any
     const target = q.handle ? (db.prepare('SELECT * FROM users WHERE handle = ?').get(q.handle) as any) : user
+    // A shared agent key does not authenticate the claimed handle. Private rows
+    // require an independently authenticated session belonging to that user.
+    const viewer = currentUser(req)
     const rows = db.prepare(
       `SELECT r.*, u.nickname FROM records r JOIN users u ON u.id = r.user_id
-        WHERE r.user_id = ? ORDER BY r.created_at DESC LIMIT 20`,
-    ).all(target?.id ?? user.id) as any[]
+        WHERE r.user_id = ? AND ((r.source <> 'activity_private' AND NOT (r.source = 'activity' AND COALESCE(r.ref_type, '') = 'activity')) OR r.user_id = ?)
+        ORDER BY r.created_at DESC LIMIT 20`,
+    ).all(target?.id ?? user.id, viewer?.id ?? '') as any[]
     return ok(rows.map((r) => ({
       id: r.id, note: r.note, title: r.title, amount: r.amount, role: r.role,
       photos: JSON.parse(r.photos_json || '[]'), createdAt: r.created_at, source: r.source,
@@ -188,23 +193,27 @@ export async function agentRoutes(app: FastifyInstance) {
     if (String(b.decision) === 'reject') {
       const reason = String(b.reason ?? '').trim()
       if (reason.length < 4) return reply.code(422).send(bad('INVALID_INPUT', '驳回要写理由'))
-      db.prepare(`UPDATE tasks SET status='in_progress', reject_count=reject_count+1, updated_at=? WHERE id=?`).run(nowIso(), task.id)
-      taskEvent(task.id, user.id, 'rejected', { reason, via: 'agent' })
+      if (!rejectTask(task.id, user.id, reason, 'agent')) return reply.code(409).send(bad('BAD_STATE', '没有待见证的成果'))
       return ok({ id: task.id, status: 'in_progress' }, `已驳回，理由：${reason}`)
     }
 
-    const worker = db.prepare('SELECT * FROM users WHERE id = ?').get(task.accepted_by) as any
+    if (b.decision !== 'pass') return reply.code(422).send(bad('INVALID_INPUT', 'decision 必须是 pass 或 reject'))
+    const paymentId = acceptTask(task.id, user.id, 'agent')
+    if (!paymentId) return reply.code(409).send(bad('BAD_STATE', '没有有效的待验收成果'))
     try {
-      const pay = await startPayment({
-        payerId: user.id, payeeUserId: worker.id, kind: 'task',
-        amount: task.reward_grains, payload: { taskId: task.id },
-      })
-      db.prepare(`UPDATE tasks SET status='awaiting_payment', payment_id=?, updated_at=? WHERE id=?`).run(pay.paymentId, nowIso(), task.id)
-      taskEvent(task.id, user.id, 'witnessed', { via: 'agent', paymentId: pay.paymentId })
-      return ok({ id: task.id, status: 'awaiting_payment', checkoutUrl: pay.checkoutUrl },
-        `见证通过，付款单已生成：${pay.checkoutUrl}（需要你本人打开收银台确认付款）`)
+      const pay = await taskCheckout(paymentId)
+      return ok({ id: task.id, status: 'awaiting_payment', checkoutUrl: pay.checkoutUrl, paymentId },
+        `见证通过，实践记录已生成；付款尚未完成，请本人打开收银台确认：${pay.checkoutUrl}`)
     } catch (e: any) {
-      return reply.code(502).send(bad(e?.code ?? 'RICE_UPSTREAM_ERROR', '生成付款单失败', '付款单没生成成功，稍后再试。'))
+      const paymentError = e?.code ?? 'RICE_UPSTREAM_ERROR'
+      return ok({ id: task.id, status: 'awaiting_payment', checkoutUrl: null, paymentId, paymentError },
+        paymentError === 'PAYEE_NOT_BOUND'
+          ? '见证通过，实践记录已生成；接单人尚未绑定收款应用，暂不能付款。'
+          : paymentError === 'PAYEE_CONFIG_REQUIRED'
+            ? '见证通过；请收款人绑定完整收款钱包 ID 和积分 ID，并配置平台稻米积分 ID。'
+            : paymentError === 'MANUAL_REVIEW'
+              ? '见证通过；原付款单或上游收款钱包信息需人工核对，暂不提供付款链接。'
+              : '见证通过，实践记录已生成；付款单暂未生成，可稍后重试。')
     }
   })
 
@@ -243,11 +252,17 @@ export async function agentRoutes(app: FastifyInstance) {
     if (task.publisher_id !== user.id) return reply.code(403).send(bad('FORBIDDEN', '只有发布者付款'))
     if (task.status !== 'awaiting_payment' || !task.payment_id) return reply.code(409).send(bad('NOT_PAYABLE', '当前不需要付款'))
     const pay = db.prepare('SELECT * FROM payments WHERE id = ?').get(task.payment_id) as any
+    if (!pay) return reply.code(409).send(bad('NOT_PAYABLE', '找不到付款单'))
     try {
-      const intent = await createIntent(pay.external_order_id, pay.amount, payeeCredential(pay.payee_user_id ?? null))
-      return ok({ checkoutUrl: assertCheckoutUrl(intent.checkout_url ?? '') }, `收银台：${intent.checkout_url}`)
+      const checkout = await taskCheckout(pay.id)
+      return ok({ checkoutUrl: checkout.checkoutUrl }, `收银台：${checkout.checkoutUrl}`)
     } catch (e: any) {
-      return reply.code(502).send(bad(e?.code ?? 'RICE_UPSTREAM_ERROR', '支付通道不可用'))
+      const message = e?.code === 'PAYEE_NOT_BOUND' ? '接单人尚未绑定收款应用'
+        : e?.code === 'PAYEE_CHANGED' || e?.code === 'MANUAL_REVIEW' ? '原付款单或收款凭证需人工核对，避免重复付款'
+        : e?.code === 'PAYEE_CONFIG_REQUIRED' ? '请收款人绑定收款应用的完整钱包 ID、积分 ID，并配置平台稻米积分 ID'
+        : e?.code === 'PAYMENT_CLOSED' ? '付款单已关闭，请人工核对后处理'
+        : '支付通道不可用'
+      return reply.code(e?.status === 422 ? 422 : e?.status === 409 ? 409 : 502).send(bad(e?.code ?? 'RICE_UPSTREAM_ERROR', message))
     }
   })
 
@@ -272,12 +287,21 @@ export async function agentRoutes(app: FastifyInstance) {
     const b = (req.body ?? {}) as any
     const note = String(b.note ?? '').trim()
     if (note.length < 4) return reply.code(422).send(bad('INVALID_INPUT', '记录至少 4 字'))
+    let at: string | null = null
+    if (b.at != null && b.at !== '') {
+      const ts = Date.parse(String(b.at))
+      if (!Number.isFinite(ts)) return reply.code(422).send(bad('INVALID_INPUT', '时间格式不对，用 ISO 8601'))
+      if (ts > Date.now() + 5 * 60 * 1000) return reply.code(422).send(bad('INVALID_INPUT', '实践时间不能晚于现在'))
+      if (ts < Date.parse('2000-01-01T00:00:00Z')) return reply.code(422).send(bad('INVALID_INPUT', '时间太早了'))
+      at = new Date(ts).toISOString()
+    }
     const rec = createRecord({
       userId: user.id, note,
       photos: Array.isArray(b.photos) ? b.photos.slice(0, 9) : [],
       place: b.place ?? user.area, tags: Array.isArray(b.tags) ? b.tags.slice(0, 5) : [],
       title: b.title ?? null, amount: b.amount != null ? String(b.amount) : null,
       source: 'ai',
+      at,
     })
     return ok({ id: rec.id, hash: rec.hash }, '已写进实践链。')
   })

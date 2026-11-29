@@ -1,20 +1,20 @@
 import type { FastifyInstance } from 'fastify'
+import { createHash } from 'node:crypto'
 import { config } from '../config.ts'
-import { db, iso, nowIso, uid } from '../db.ts'
+import { db, iso, nowIso, tx, uid } from '../db.ts'
 import { assertCheckoutUrl, createIntent, getIntent, RiceError, verifyPayment } from '../rice.ts'
 import { currentUser } from '../session.ts'
 import { createRecord } from './records.ts'
 
 /**
  * 本应用不做资金池：每一次收款都是「付款人 → 某个收款应用的钱包」。
- * 收款方可以是平台（默认），也可以是某个绑定了收款应用的用户（任务的完成者、住宿餐饮的提供者）。
+ * 用户收款必须使用该用户绑定的收款应用；缺失时禁止回退平台钱包。
  */
 
 export function payeeCredential(payeeUserId: string | null): string | undefined {
   if (!payeeUserId) return undefined // 平台自己的应用凭证
   const u = db.prepare('SELECT payee_credential FROM users WHERE id = ?').get(payeeUserId) as any
-  // 用户没绑定自己的收款应用时，回退到平台应用（时鉴DAO）收款：
-  // 钱进平台钱包，账上仍记在 payee_user_id 名下（链记录、订单都按这个人算）
+  // undefined is never used as a fallback for a user payment.
   if (!u?.payee_credential) return undefined
   return u.payee_credential
 }
@@ -28,6 +28,7 @@ export async function startPayment(input: {
   note?: string
 }) {
   const credential = payeeCredential(input.payeeUserId)
+  if (!config.rice.mock && input.payeeUserId && !credential) throw new RiceError(422, 'PAYEE_NOT_BOUND')
   const pid = uid('pay')
   db.prepare(
     `INSERT INTO payments (id, user_id, kind, payee_user_id, amount, payload_json, external_order_id, status, expires_at, created_at)
@@ -47,23 +48,121 @@ export async function startPayment(input: {
   }
 }
 
+// Acceptance is durable even if the payee is not ready or Rice is unavailable.
+// Records are public: do not publish a worker's submission text/photos without consent.
+function ensureTaskRecords(task: any) {
+  for (const [userId, counterpartyId, note] of [
+    [task.accepted_by, task.publisher_id, `完成了「${task.title}」，成果已通过验收。`],
+    [task.publisher_id, task.accepted_by, `验收通过了「${task.title}」的成果。`],
+  ]) {
+    const existing = db.prepare(`SELECT id FROM records WHERE ref_type='task' AND ref_id=? AND user_id=? AND source='system' LIMIT 1`).get(task.id, userId)
+    if (!existing) createRecord({ userId, counterpartyId, note, place: task.area ?? null,
+      refType: 'task', refId: task.id, title: task.title, source: 'system' })
+  }
+}
+
+export function acceptTask(taskId: string, actorId: string, via?: string) {
+  return tx(() => {
+    const task = db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId) as any
+    if (!task || task.publisher_id !== actorId || task.status !== 'submitted' || !task.accepted_by || task.accepted_by === actorId || (task.kind ?? 'task') !== 'task') return null
+    const sub = db.prepare('SELECT id FROM submissions WHERE task_id=? AND user_id=? ORDER BY seq DESC LIMIT 1').get(task.id, task.accepted_by)
+    if (!sub) return null
+    const pid = uid('pay')
+    const stamp = nowIso()
+    db.prepare(`INSERT INTO payments (id,user_id,kind,payee_user_id,amount,payload_json,external_order_id,status,expires_at,created_at)
+      VALUES (?,?,'task',?,?,?,?,'pending',?,?)`).run(pid, actorId, task.accepted_by, task.reward_grains,
+        JSON.stringify({ taskId, credentialLock: true }), pid, iso(Date.now() + config.rice.orderTtlMs), stamp)
+    const changed = db.prepare(`UPDATE tasks SET status='awaiting_payment', payment_id=?, updated_at=? WHERE id=? AND status='submitted'`)
+      .run(pid, stamp, taskId)
+    if (!Number(changed.changes)) throw new Error('task acceptance conflict')
+    ensureTaskRecords(task)
+    db.prepare('INSERT INTO task_events (id,task_id,actor_id,kind,payload_json,created_at) VALUES (?,?,?,?,?,?)')
+      .run(uid('tev'), taskId, actorId, 'witnessed', JSON.stringify({ paymentId: pid, ...(via ? { via } : {}) }), stamp)
+    return pid
+  })
+}
+
+// Reuse the same external order after timeouts; never fall back to the platform wallet.
+export async function taskCheckout(paymentId: string) {
+  const pay = db.prepare('SELECT * FROM payments WHERE id=?').get(paymentId) as any
+  if (!pay || pay.kind !== 'task' || pay.status !== 'pending') throw new RiceError(409, 'NOT_PAYABLE')
+  const credential = payeeCredential(pay.payee_user_id)
+  if (!config.rice.mock && !credential) throw new RiceError(422, 'PAYEE_NOT_BOUND')
+  const fingerprint = createHash('sha256').update(config.rice.mock ? 'mock' : credential!).digest('hex')
+  const account = db.prepare('SELECT payee_wallet_id, payee_point_id FROM users WHERE id=?').get(pay.payee_user_id) as any
+  const wallet = config.rice.mock ? (config.rice.payeeAccountId || 'mock_payee') : account?.payee_wallet_id
+  const point = config.rice.mock ? (config.rice.pointId || 'mock_point') : account?.payee_point_id
+  const snapshot = tx(() => {
+    const latest = db.prepare('SELECT payload_json, status, rice_payment_id FROM payments WHERE id=?').get(pay.id) as any
+    if (!latest || latest.status !== 'pending') throw new RiceError(409, 'NOT_PAYABLE')
+    const payload = JSON.parse(latest.payload_json || '{}')
+    // A historical order without a persisted identity cannot be safely replayed.
+    if (!payload.credentialLock || (latest.rice_payment_id && (!payload.credentialHash || !payload.payeeWallet || !payload.payeePoint))) throw new RiceError(409, 'MANUAL_REVIEW')
+    if (payload.credentialHash && payload.credentialHash !== fingerprint) throw new RiceError(409, 'PAYEE_CHANGED')
+    if (!wallet || !point || (!config.rice.mock && (!config.rice.pointId || point !== config.rice.pointId))) throw new RiceError(422, 'PAYEE_CONFIG_REQUIRED')
+    if ((payload.payeeWallet && payload.payeeWallet !== wallet) || (payload.payeePoint && payload.payeePoint !== point)) throw new RiceError(409, 'PAYEE_CHANGED')
+    payload.credentialHash = fingerprint
+    payload.payeeWallet = wallet
+    payload.payeePoint = point
+    db.prepare('UPDATE payments SET payload_json=? WHERE id=?').run(JSON.stringify(payload), pay.id)
+    return { payload, riceId: latest.rice_payment_id as string | null }
+  })
+  const check = (intent: any, expectedId?: string) => {
+    if ((expectedId && intent.id !== expectedId) || intent.external_order_id !== pay.external_order_id || intent.amount !== pay.amount ||
+        intent.point_id !== snapshot.payload.payeePoint || intent.payee_account_id !== snapshot.payload.payeeWallet) throw new RiceError(409, 'MANUAL_REVIEW')
+    if (intent.status === 'expired' || intent.status === 'canceled') {
+      db.prepare(`UPDATE payments SET status=? WHERE id=? AND status='pending' AND rice_payment_id=?`).run(intent.status, pay.id, intent.id)
+      throw new RiceError(409, 'PAYMENT_CLOSED')
+    }
+    if (intent.status !== 'pending') throw new RiceError(409, intent.status === 'succeeded' ? 'ALREADY_PAID' : 'MANUAL_REVIEW')
+  }
+  if (snapshot.riceId) {
+    const existing = await getIntent(snapshot.riceId, credential)
+    check(existing, snapshot.riceId)
+  }
+  const intent = await createIntent(pay.external_order_id, pay.amount, credential)
+  // Persist the upstream ID before any response validation. Never replace an ID.
+  const saved = db.prepare(`UPDATE payments SET rice_payment_id=COALESCE(rice_payment_id, ?), expires_at=? WHERE id=? AND status='pending' AND (rice_payment_id IS NULL OR rice_payment_id=?)`)
+    .run(intent.id, intent.expires_at ?? pay.expires_at, pay.id, intent.id)
+  if (!Number(saved.changes)) throw new RiceError(409, 'MANUAL_REVIEW')
+  check(intent, snapshot.riceId ?? undefined)
+  const checkoutUrl = assertCheckoutUrl(intent.checkout_url ?? '')
+  return { checkoutUrl, amount: pay.amount }
+}
+
 /** 回跳查单 → 五项核对 → 幂等落库 → 触发业务动作 */
 export async function settlePayment(paymentId: string, payerId: string) {
   const row = db.prepare('SELECT * FROM payments WHERE id = ? AND user_id = ?').get(paymentId, payerId) as any
   if (!row) return { state: 'not_found' as const }
   if (row.status === 'paid') return { state: 'paid' as const, resultId: row.result_id }
+  if (row.status !== 'pending' || !row.rice_payment_id) return { state: row.status as string }
 
   const credential = payeeCredential(row.payee_user_id ?? null)
+  if (row.payee_user_id && !config.rice.mock && !credential) return { state: 'payee_unavailable' as const }
+  const payload = JSON.parse(row.payload_json || '{}')
+  if (row.kind === 'task') {
+    if (!payload.credentialLock || !payload.credentialHash || !payload.payeeWallet || !payload.payeePoint) return { state: 'manual_review' as const }
+    if (payload.credentialHash !== createHash('sha256').update(config.rice.mock ? 'mock' : credential!).digest('hex')) return { state: 'payee_changed' as const }
+  }
   const p = await getIntent(row.rice_payment_id, credential)
-  if (p.status !== 'succeeded') return { state: p.status as string }
-
   if (p.id !== row.rice_payment_id) return { state: 'mismatch:id' as const }
   if (p.external_order_id !== row.external_order_id) return { state: 'mismatch:external' as const }
-  if (config.rice.pointId && p.point_id !== config.rice.pointId) return { state: 'mismatch:point' as const }
+  if (row.kind === 'task') {
+    if (p.point_id !== payload.payeePoint) return { state: 'mismatch:point' as const }
+    if (p.payee_account_id !== payload.payeeWallet) return { state: 'mismatch:payee' as const }
+  } else if (config.rice.pointId && p.point_id !== config.rice.pointId) return { state: 'mismatch:point' as const }
   if (p.amount !== row.amount) return { state: 'mismatch:amount' as const }
+  if (p.status !== 'succeeded') {
+    if (row.kind === 'task' && (p.status === 'expired' || p.status === 'canceled')) {
+      db.prepare(`UPDATE payments SET status=? WHERE id=? AND status='pending' AND rice_payment_id=?`).run(p.status, row.id, row.rice_payment_id)
+    }
+    return { state: p.status as string }
+  }
   if (!p.transaction_id) return { state: 'mismatch:txn' as const }
-  const guard = verifyPayment(p, { rice_payment_id: row.rice_payment_id, external_order_id: row.external_order_id, amount: row.amount })
-  if (!guard.ok) return { state: `mismatch:${guard.reason}` as string }
+  if (row.kind !== 'task') {
+    const guard = verifyPayment(p, { rice_payment_id: row.rice_payment_id, external_order_id: row.external_order_id, amount: row.amount })
+    if (!guard.ok) return { state: `mismatch:${guard.reason}` as string }
+  }
 
   db.exec('BEGIN IMMEDIATE')
   try {
@@ -105,37 +204,20 @@ export async function settlePayment(paymentId: string, payerId: string) {
         resultId = payload.orderId
       } else if (row.kind === 'task') {
         const task = db.prepare('SELECT * FROM tasks WHERE id = ?').get(payload.taskId) as any
+        if (!task || (task.kind ?? 'task') !== 'task' || task.status !== 'awaiting_payment' ||
+            task.payment_id !== row.id || task.publisher_id !== row.user_id ||
+            task.accepted_by !== row.payee_user_id || task.reward_grains !== row.amount) {
+          throw new Error('task payment does not match acceptance')
+        }
         db.prepare(`UPDATE tasks SET status = 'completed', finished_at = ?, payment_id = ? WHERE id = ? AND status = 'awaiting_payment'`)
           .run(nowIso(), row.id, payload.taskId)
         db.prepare('INSERT INTO task_events (id, task_id, actor_id, kind, payload_json, created_at) VALUES (?,?,?,?,?,?)')
           .run(uid('tev'), payload.taskId, row.user_id, 'paid', JSON.stringify({ amount: row.amount, paymentId: row.id }), nowIso())
 
-        if (task && task.kind !== 'goods') {
-          const isGoods = false
-          const earner = task.accepted_by
-          const payer = task.publisher_id
-          const place = task.area ?? null
-          // 收款方：得到稻米
-          createRecord({
-            userId: earner,
-            note: isGoods
-              ? `卖出「${task.title}」，收下 ${row.amount} 稻米。`
-              : `完成了「${task.title}」，收下 ${row.amount} 稻米。`,
-            place, tags: JSON.parse(task.skills_json || '[]'),
-            refType: isGoods ? 'goods' : 'task', refId: task.id, title: task.title,
-            amount: row.amount, counterpartyId: payer, role: 'earned', source: 'system',
-          })
-          // 付款方：付出稻米
-          createRecord({
-            userId: payer,
-            note: isGoods
-              ? `买下「${task.title}」，付出 ${row.amount} 稻米。`
-              : `为「${task.title}」付了 ${row.amount} 稻米。`,
-            place, tags: [],
-            refType: isGoods ? 'goods' : 'task', refId: task.id, title: task.title,
-            amount: row.amount, counterpartyId: earner, role: 'paid', source: 'system',
-          })
-        }
+        ensureTaskRecords(task)
+        const update = db.prepare(`UPDATE records SET amount=?, role=? WHERE ref_type='task' AND ref_id=? AND user_id=? AND source='system' AND role IS NULL AND amount IS NULL`)
+        update.run(row.amount, 'earned', task.id, task.accepted_by)
+        update.run(row.amount, 'paid', task.id, task.publisher_id)
         resultId = payload.taskId
       }
       db.prepare('UPDATE payments SET result_id = ? WHERE id = ?').run(resultId, row.id)
@@ -219,20 +301,32 @@ export async function paymentRoutes(app: FastifyInstance) {
   })
 }
 
-/** 有界轮询：用户关页面 / 网络抖动时补入账 */
+/** Bounded round-robin: errors cannot starve later rows; no expiry cutoff. */
+export function paymentReconciler(log: (m: string) => void = () => {}) {
+  let cursor = 0
+  let running = false
+  return async () => {
+    if (running) return
+    running = true
+    try {
+      let rows = db.prepare(`SELECT rowid AS seq, id, user_id FROM payments WHERE status='pending' AND rice_payment_id IS NOT NULL AND rowid>? ORDER BY rowid LIMIT 20`).all(cursor) as any[]
+      if (!rows.length && cursor) {
+        cursor = 0
+        rows = db.prepare(`SELECT rowid AS seq, id, user_id FROM payments WHERE status='pending' AND rice_payment_id IS NOT NULL AND rowid>? ORDER BY rowid LIMIT 20`).all(cursor) as any[]
+      }
+      for (const r of rows) {
+        cursor = r.seq
+        try {
+          const res = await settlePayment(r.id, r.user_id)
+          if (res.state !== 'pending') log(`[pay] ${r.id} -> ${res.state}`)
+        } catch { log(`[pay] ${r.id} error`) }
+      }
+    } finally { running = false }
+  }
+}
+
 export function startPaymentReconcile(log: (m: string) => void = () => {}) {
-  const timer = setInterval(async () => {
-    const rows = db.prepare(
-      `SELECT id, user_id FROM payments
-        WHERE status = 'pending' AND rice_payment_id IS NOT NULL AND created_at >= ? LIMIT 20`,
-    ).all(iso(Date.now() - 26 * 3600 * 1000)) as any[]
-    for (const r of rows) {
-      try {
-        const res = await settlePayment(r.id, r.user_id)
-        if (res.state !== 'pending') log(`[pay] ${r.id} -> ${res.state}`)
-      } catch { log(`[pay] ${r.id} error`) }
-    }
-  }, 60_000)
+  const timer = setInterval(paymentReconciler(log), 60_000)
   timer.unref?.()
   return () => clearInterval(timer)
 }

@@ -5,7 +5,7 @@ import { useAuth } from '../lib/auth.tsx'
 import { Money, CTA } from '../components/Bits.tsx'
 
 export interface RecordItem {
-  id: string; note: string; photos: string[]; place: string | null; tags: string[]
+  id: string; note: string; photos: string[]; media?: { url: string; mime: string | null }[]; place: string | null; tags: string[]
   hash: string; createdAt: string; isMine: boolean
   refType: string | null; title: string | null; amount: string | null; role: string | null
   counterparty: string | null; source: string
@@ -33,7 +33,7 @@ export default function Home() {
         </p>
         <div className="row gap" style={{ marginTop: 18 }}>
           <CTA to="/tasks">去市场看看</CTA>
-          <CTA to="/tasks?new=1&kind=task" ghost>发布任务</CTA>
+          <CTA to="/tasks/new" ghost>发布任务</CTA>
         </div>
       </section>
 

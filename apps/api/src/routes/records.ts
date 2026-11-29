@@ -35,9 +35,11 @@ export function createRecord(input: {
   counterpartyId?: string | null
   role?: string | null
   source?: string
+  /** 记录时间；补记以前的实践时可指定，默认现在 */
+  at?: string | null
 }) {
   const photos = input.photos ?? []
-  const stamp = nowIso()
+  const stamp = input.at ?? nowIso()
   const hash = hashOf(stamp, photos, input.note)
   const id = uid('rec')
   db.prepare(
@@ -51,12 +53,21 @@ export function createRecord(input: {
   return { id, hash, createdAt: stamp }
 }
 
+// Early activity records used source=activity. Do not rewrite historical rows.
+export const privateActivity = (r: any) => r.source === 'activity_private' || (r.source === 'activity' && r.ref_type === 'activity')
+const VISIBLE = `(r.source <> 'activity_private' AND NOT (r.source = 'activity' AND COALESCE(r.ref_type, '') = 'activity') OR r.user_id = ?)`
+
 function view(r: any, me: any) {
   const cp = r.counterparty_id
     ? (db.prepare('SELECT nickname, handle FROM users WHERE id = ?').get(r.counterparty_id) as any) : null
+  const photos: string[] = JSON.parse(r.photos_json || '[]')
+  const media = photos.map((url) => ({
+    url,
+    mime: (db.prepare('SELECT mime FROM uploads WHERE url = ?').get(url) as { mime: string } | undefined)?.mime ?? null,
+  }))
   return {
     id: r.id, note: r.note,
-    photos: JSON.parse(r.photos_json || '[]'),
+    photos, media,
     place: r.place, tags: JSON.parse(r.tags_json || '[]'),
     hash: r.hash, createdAt: r.created_at, updatedAt: r.updated_at,
     refType: r.ref_type, refId: r.ref_id, title: r.title, amount: r.amount,
@@ -68,12 +79,13 @@ function view(r: any, me: any) {
 }
 
 export async function recordRoutes(app: FastifyInstance) {
-  app.get('/api/records', async (req) => {
+  app.get('/api/records', async (req, reply) => {
     const me = currentUser(req)
     const scope = String((req.query as any).scope ?? 'all')
+    if (scope === 'mine' && !me) return fail(reply, 401, 'UNAUTHORIZED', '请先登录')
     const rows = scope === 'mine' && me
       ? db.prepare(`${SELECT} WHERE r.user_id = ? ORDER BY r.created_at DESC LIMIT 100`).all(me.id)
-      : db.prepare(`${SELECT} ORDER BY r.created_at DESC LIMIT 60`).all()
+      : db.prepare(`${SELECT} WHERE ${VISIBLE} ORDER BY r.created_at DESC LIMIT 60`).all(me?.id ?? '')
     return { ok: true, data: (rows as any[]).map((r) => view(r, me)) }
   })
 
@@ -85,11 +97,20 @@ export async function recordRoutes(app: FastifyInstance) {
     const note = String(b.note ?? '').trim()
     if (note.length < 4) return fail(reply, 422, 'INVALID_INPUT', '记录至少 4 个字')
     const photos = Array.isArray(b.photos) ? b.photos.filter((p: any) => typeof p === 'string').slice(0, 9) : []
+    let at: string | null = null
+    if (b.at != null && b.at !== '') {
+      const ts = Date.parse(String(b.at))
+      if (!Number.isFinite(ts)) return fail(reply, 422, 'INVALID_INPUT', '时间格式不对')
+      if (ts > Date.now() + 5 * 60 * 1000) return fail(reply, 422, 'INVALID_INPUT', '实践时间不能晚于现在')
+      if (ts < Date.parse('2000-01-01T00:00:00Z')) return fail(reply, 422, 'INVALID_INPUT', '时间太早了')
+      at = new Date(ts).toISOString()
+    }
     const rec = createRecord({
       userId: me.id, note, photos,
       place: b.place ? String(b.place).slice(0, 40) : (me.area ?? null),
       tags: Array.isArray(b.tags) ? b.tags.filter((t: any) => typeof t === 'string').slice(0, 5) : [],
       source: 'user',
+      at,
     })
     const row = db.prepare(`${SELECT} WHERE r.id = ?`).get(rec.id)
     return reply.code(201).send({ ok: true, data: view(row, me) })
@@ -144,8 +165,8 @@ export async function recordRoutes(app: FastifyInstance) {
     const targetId = (req.params as any).userId || me?.id
     // 没登录 / 没指定人 → 全站公开链
     const rows = targetId
-      ? db.prepare(`${SELECT} WHERE r.user_id = ? ORDER BY r.created_at DESC LIMIT 200`).all(targetId) as any[]
-      : db.prepare(`${SELECT} ORDER BY r.created_at DESC LIMIT 120`).all() as any[]
+      ? db.prepare(`${SELECT} WHERE r.user_id = ? AND ${VISIBLE} ORDER BY r.created_at DESC LIMIT 200`).all(targetId, me?.id ?? '') as any[]
+      : db.prepare(`${SELECT} WHERE ${VISIBLE} ORDER BY r.created_at DESC LIMIT 120`).all(me?.id ?? '') as any[]
     const user = targetId
       ? (db.prepare('SELECT nickname, area FROM users WHERE id = ?').get(targetId) as any)
       : null
@@ -162,5 +183,21 @@ export async function recordRoutes(app: FastifyInstance) {
         },
       },
     }
+  })
+}
+
+// Attach at the root so both API shares and public landing pages are protected.
+export async function privateActivityShareGuard(app: FastifyInstance) {
+  app.addHook('preHandler', async (req, reply) => {
+    let id: string | undefined
+    const params = req.params as any
+    if (req.method === 'GET' && ['/api/share/:type/:id/text', '/share/:type/:id'].includes(req.routeOptions.url ?? '') && params?.type === 'record') id = params.id
+    if (req.method === 'POST' && req.routeOptions.url === '/api/share/publish') {
+      const b = (req.body ?? {}) as any
+      if (b.refType === 'record' && typeof b.refId === 'string') id = b.refId
+    }
+    if (!id) return
+    const row = db.prepare('SELECT source, ref_type FROM records WHERE id = ?').get(id)
+    if (row && privateActivity(row)) return reply.code(404).send({ ok: false, error: { code: 'NOT_FOUND', message: '记录不存在' } })
   })
 }

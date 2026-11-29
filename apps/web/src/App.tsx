@@ -1,18 +1,21 @@
-import { Link, NavLink, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom'
+import { useState } from 'react'
+import { Link, NavLink, Navigate, Outlet, Route, Routes, useLocation, useParams } from 'react-router-dom'
 import Chat from './pages/Chat.tsx'
 import Tasks from './pages/Tasks.tsx'
+import CreateTask from './pages/CreateTask.tsx'
 import TaskDetail from './pages/TaskDetail.tsx'
+import { CreateActivity, ActivityDetail } from './pages/Activity.tsx'
 import Chain from './pages/Chain.tsx'
+import NewPractice from './pages/NewPractice.tsx'
 import Me from './pages/Me.tsx'
 import Login from './pages/Login.tsx'
 import { useAuth } from './lib/auth.tsx'
 
 function Mark() {
   return (
-    <svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true">
-      <circle cx="16" cy="16" r="10.5" />
-      <ellipse cx="16" cy="16" rx="15" ry="4.5" />
-      <circle cx="30" cy="16" r="1.1" fill="currentColor" stroke="none" />
+    <svg width="30" height="22" viewBox="0 0 30 22" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+      <circle cx="15" cy="11" r="10.25" />
+      <ellipse cx="15" cy="11" rx="14.25" ry="3.75" />
     </svg>
   )
 }
@@ -83,14 +86,29 @@ function OnboardingRedirect() {
 
 function Layout() {
   const loc = useLocation()
-  const bare = loc.pathname === '/login'
+  const [chatFullscreen, setChatFullscreen] = useState(false)
+  const immersive = loc.pathname === '/chat' && chatFullscreen
+  const bare = loc.pathname === '/login' || loc.pathname === '/tasks/new' || loc.pathname === '/activities/new' || loc.pathname === '/chain/new'
   return (
-    <div className="sj-shell">
-      <Top />
-      <main className={`sj-main${bare ? ' bare' : ''}`}><Outlet /></main>
-      {!bare && <Dock />}
+    <div className={`sj-shell${immersive ? ' chat-fullscreen' : ''}`}>
+      {!immersive && <Top />}
+      <main className={`sj-main${bare ? ' bare' : ''}`}><Outlet context={setChatFullscreen} /></main>
+      {!bare && !immersive && <Dock />}
     </div>
   )
+}
+
+function PersonalChain() {
+  const { user, loading } = useAuth()
+  if (loading) return <div className="sj-page"><div className="sj-empty-block">加载中…</div></div>
+  return <Chain key={user?.id ?? 'anonymous'} />
+}
+
+function AuthActivityDetail() {
+  const { id } = useParams()
+  const { user, loading } = useAuth()
+  if (loading) return <div className="sj-page"><div className="sj-empty-block">加载中…</div></div>
+  return <ActivityDetail key={`${user?.id ?? 'anonymous'}:${id}`} />
 }
 
 export default function App() {
@@ -100,8 +118,12 @@ export default function App() {
         <Route index element={<Navigate to="/chat" replace />} />
         <Route path="home" element={<Navigate to="/chat" replace />} />
         <Route path="tasks" element={<Tasks />} />
+        <Route path="tasks/new" element={<CreateTask />} />
         <Route path="tasks/:id" element={<TaskDetail />} />
-        <Route path="chain" element={<Chain />} />
+        <Route path="activities/new" element={<CreateActivity />} />
+        <Route path="activities/:id" element={<AuthActivityDetail />} />
+        <Route path="chain" element={<PersonalChain />} />
+        <Route path="chain/new" element={<NewPractice />} />
         <Route path="chat" element={<Chat />} />
         <Route path="me" element={<Me />} />
         <Route path="login" element={<Login />} />

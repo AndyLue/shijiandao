@@ -145,7 +145,7 @@ export default function Me() {
           </div>
         </div>
         <div className="sj-me-actions">
-          <Link className="sj-btn" to="/tasks?new=1&kind=task">＋ 创建任务</Link>
+          <Link className="sj-btn" to="/tasks/new">＋ 创建任务</Link>
           <button className="sj-btn ghost" type="button" onClick={() => setEditing((v) => !v)}>
             {editing ? '收起' : '编辑资料'}
           </button>
@@ -212,7 +212,7 @@ export default function Me() {
         <div className="sj-card sj-span-4">
           <div className="sj-card-head"><h3>接下来</h3><Link className="sj-mono" to="/tasks">市场 →</Link></div>
           {upcoming.length === 0 ? (
-            <p className="sj-empty">还没有进行中的事，<Link to="/tasks?new=1&kind=task">发一个</Link>。</p>
+            <p className="sj-empty">还没有进行中的事，<Link to="/tasks/new">发一个</Link>。</p>
           ) : (
             <ul className="sj-list">
               {upcoming.map((t) => (

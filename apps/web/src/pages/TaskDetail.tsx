@@ -5,6 +5,7 @@ import { publishRef, savePending, takePending } from '../lib/publish.ts'
 import { useAuth } from '../lib/auth.tsx'
 import { uploadImage } from '../lib/upload.ts'
 import { STATUS_LABEL } from './Tasks.tsx'
+import { LocationPicker } from '../components/AmapMap.tsx'
 
 export default function TaskDetail() {
   const { id } = useParams()
@@ -24,6 +25,18 @@ export default function TaskDetail() {
   const [posted, setPosted] = useState<string | null>(null)
   const pendingDone = useRef(false)
   const [matches, setMatches] = useState<{ nickname: string; area: string | null; skills: string[]; completed: number; score: number; reason: string }[]>([])
+  const [showLocate, setShowLocate] = useState(false)
+  const [locatePos, setLocatePos] = useState<{ lng: number; lat: number } | null>(null)
+  const [locateAddress, setLocateAddress] = useState('')
+
+  async function saveLocation() {
+    if (!task || !locatePos) return
+    setBusy(true); setError('')
+    try {
+      const r = await api.patch<Task>(`/api/tasks/${task.id}/location`, { lng: locatePos.lng, lat: locatePos.lat, address: locateAddress })
+      setTask(r); setShowLocate(false); setLocatePos(null)
+    } catch (e: any) { setError(e.message) } finally { setBusy(false) }
+  }
 
   const load = useCallback(async () => {
     try { setTask(await api.get<Task>(`/api/tasks/${id}`)) } catch (e: any) { setError(e.message) }
@@ -82,10 +95,17 @@ export default function TaskDetail() {
   async function witnessPass() {
     setBusy(true); setError('')
     try {
-      const r = await api.post<Task>(`/api/tasks/${id}/witness`, { decision: 'pass' })
+      const r = await api.post<Task & { paymentError?: string | null }>(`/api/tasks/${id}/witness`, { decision: 'pass' })
       if (r.checkoutUrl) { window.location.assign(r.checkoutUrl); return }
-      await load()
-    } catch (e: any) { setError(e.message); setBusy(false) }
+      setTask(r)
+      setError(r.paymentError === 'PAYEE_NOT_BOUND'
+        ? '验收已通过并记录实践；接单人尚未绑定收款应用，付款未完成。'
+        : r.paymentError === 'PAYEE_CONFIG_REQUIRED'
+          ? '验收已通过并记录实践；请接单人补全收款钱包及稻米资产信息，付款未完成。'
+          : r.paymentError === 'PAYEE_CHANGED' || r.paymentError === 'MANUAL_REVIEW'
+            ? '验收已通过并记录实践；收款信息或原付款单需人工核对，付款未完成。'
+            : '验收已通过并记录实践；暂时无法打开收银台，付款未完成，可稍后重试。')
+    } catch (e: any) { setError(e.message) } finally { setBusy(false) }
   }
 
   /** 发布到乡建广场：服务端直接用 xjdao 接口发帖；令牌过期时去授权，回来后自动补发 */
@@ -196,6 +216,36 @@ export default function TaskDetail() {
             )}
           </dl>
 
+          {isOwner && (
+            <section className="sj-locate">
+              <div className="sj-locate-head">
+                <div>
+                  <h3>地图位置</h3>
+                  <p className="sj-hint">
+                    {t.lng != null && t.lat != null
+                      ? (t.geoSource === 'text' ? '当前是按文字地点解析的近似位置' : '已标注，会出现在推荐地图')
+                      : '还没标注，不会出现在推荐地图'}
+                  </p>
+                </div>
+                <button type="button" className="sj-mini" onClick={() => setShowLocate((v) => !v)}>
+                  {showLocate ? '收起' : t.lng != null && t.lat != null ? '修改位置' : '在地图上标记'}
+                </button>
+              </div>
+              {showLocate && (
+                <LocationPicker
+                  value={locatePos ?? (t.lng != null && t.lat != null ? { lng: Number(t.lng), lat: Number(t.lat) } : null)}
+                  onChange={setLocatePos}
+                  onAddress={setLocateAddress}
+                />
+              )}
+              {showLocate && (
+                <div className="sj-page-actions">
+                  <button type="button" className="sj-btn" disabled={busy || !locatePos} onClick={() => void saveLocation()}>保存位置</button>
+                </div>
+              )}
+            </section>
+          )}
+
           {t.latestSubmission && (
             <section className="sj-submission">
               <h3>提交成果（第 {t.latestSubmission.seq} 次）</h3>
@@ -286,7 +336,7 @@ export default function TaskDetail() {
 
             {t.isPublisher && t.status === 'awaiting_payment' && (
               <div className="sj-form" style={{ marginTop: 10 }}>
-                <p className="sj-hint" style={{ margin: 0 }}>付款单已生成，去收银台付 {t.rewardGrains} 稻米。</p>
+                <p className="sj-hint" style={{ margin: 0 }}>验收已通过，稻米尚未支付，可尝试打开收银台付款。</p>
                 <button className="sj-btn" disabled={busy} onClick={() => checkout(`/api/tasks/${t.id}/pay`)}>
                   {busy ? '正在打开…' : '去收银台付款'}
                 </button>

@@ -5,7 +5,7 @@ import { config } from '../config.ts'
 import { db, nowIso, uid } from '../db.ts'
 import { currentUser } from '../session.ts'
 
-const MAX_BYTES = 3 * 1024 * 1024
+const MAX_BYTES = 20 * 1024 * 1024
 const EXT: Record<string, string> = {
   'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif',
 }
@@ -23,7 +23,7 @@ export async function uploadRoutes(app: FastifyInstance) {
 
     const buf = Buffer.from(m[2], 'base64')
     if (buf.length > MAX_BYTES) {
-      return reply.code(422).send({ ok: false, error: { code: 'TOO_LARGE', message: '单张图片不能超过 3MB' } })
+      return reply.code(422).send({ ok: false, error: { code: 'TOO_LARGE', message: '单张图片不能超过 20MB' } })
     }
     const sha256 = createHash('sha256').update(buf).digest('hex')
     const dir = `${config.dataDir}uploads/`

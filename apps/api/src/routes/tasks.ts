@@ -1,13 +1,13 @@
 import type { FastifyInstance } from 'fastify'
 import { config } from '../config.ts'
-import { db, nowIso, uid } from '../db.ts'
+import { db, nowIso, tx, uid } from '../db.ts'
 import { matchCandidates } from '../match.ts'
 import { isCanonicalAmount } from '../shared.ts'
 import { currentUser, type SessionUser } from '../session.ts'
-import { payeeCredential, startPayment } from './payments.ts'
+import { acceptTask, startPayment, taskCheckout } from './payments.ts'
 import { humanRiceError } from '../rice.ts'
-import { assertCheckoutUrl, createIntent } from '../rice.ts'
 import { buildShareText } from '../shared.ts'
+import { amapReady, geocodeAddress, parsePoint } from '../geo.ts'
 
 /**
  * 市场：
@@ -29,6 +29,15 @@ export function taskEvent(taskId: string, actorId: string | null, kind: string, 
     .run(uid('tev'), taskId, actorId, kind, payload ? JSON.stringify(payload) : null, nowIso())
 }
 
+export function rejectTask(taskId: string, actorId: string, reason: string, via?: string) {
+  return tx(() => {
+    const update = db.prepare(`UPDATE tasks SET status='in_progress', reject_count=reject_count+1, updated_at=? WHERE id=? AND publisher_id=? AND status='submitted'`).run(nowIso(), taskId, actorId)
+    if (!Number(update.changes)) return false
+    taskEvent(taskId, actorId, 'rejected', { reason, ...(via ? { via } : {}) })
+    return true
+  })
+}
+
 export function taskView(task: any, viewer: SessionUser | null) {
   const publisher = db.prepare('SELECT * FROM users WHERE id = ?').get(task.publisher_id) as any
   const worker = task.accepted_by
@@ -42,6 +51,7 @@ export function taskView(task: any, viewer: SessionUser | null) {
     category: task.category ?? null,
     coverUrl: task.cover_url ?? null,
     startAt: task.start_at, endAt: task.end_at, area: task.area, address: task.address,
+    lng: task.lng ?? null, lat: task.lat ?? null, geoSource: task.geo_source ?? null,
     rewardGrains: task.reward_grains, status: task.status, kind,
     stock: task.stock ?? null, soldCount: task.sold_count ?? 0,
     remaining: task.stock == null ? null : Math.max(0, task.stock - (task.sold_count ?? 0)),
@@ -62,8 +72,37 @@ export function taskView(task: any, viewer: SessionUser | null) {
   }
 }
 
+const TOPIC_TERMS: Record<string, readonly string[]> = {
+  '住宿': ['住宿'],
+  '美食': ['美食', '餐饮'],
+  '活动': ['活动'],
+  '生态农场': ['生态农场'],
+  '青年社区': ['青年社区'],
+}
+
+/** 地图模式：给只有文字地点的发布补坐标；成功/失败都落库，避免每次加载都打高德 */
+const geoInFlight = new Set<string>()
+function fillTaskGeo(rows: any[]) {
+  if (!amapReady()) return
+  const targets = rows
+    .filter((r) => r.lng == null && r.geo_source !== 'failed' && String(r.address || r.area || '').trim())
+    .slice(0, 8)
+  for (const row of targets) {
+    const key = `task:${row.id}`
+    if (geoInFlight.has(key)) continue
+    geoInFlight.add(key)
+    const text = String(row.address || row.area || '').trim()
+    void geocodeAddress(text)
+      .then((point) => {
+        if (point) db.prepare("UPDATE tasks SET lng = ?, lat = ?, geo_source = 'text' WHERE id = ? AND lng IS NULL").run(point.lng, point.lat, row.id)
+        else db.prepare("UPDATE tasks SET geo_source = 'failed' WHERE id = ? AND lng IS NULL").run(row.id)
+      })
+      .finally(() => geoInFlight.delete(key))
+  }
+}
+
 export async function taskRoutes(app: FastifyInstance) {
-  app.get('/api/tasks', async (req) => {
+  app.get('/api/tasks', async (req, reply) => {
     const me = currentUser(req)
     const q0 = req.query as any
     const q = q0
@@ -77,13 +116,24 @@ export async function taskRoutes(app: FastifyInstance) {
     } else {
       const q = String(q0.q ?? '').trim().slice(0, 30)
       const area = String(q0.area ?? '').trim().slice(0, 20)
+      const topic = String(q0.topic ?? '').trim()
+      const topicTerms = Object.prototype.hasOwnProperty.call(TOPIC_TERMS, topic) ? TOPIC_TERMS[topic] : undefined
+      if (topic && !topicTerms) return fail(reply, 400, 'INVALID_TOPIC', '未知的搜索分类')
       const where = [`status = 'open'`]
       const args: any[] = []
       if (kind !== 'all') { where.push('kind = ?'); args.push(kind) }
-      if (q) { where.push('(title LIKE ? OR description LIKE ?)'); args.push(`%${q}%`, `%${q}%`) }
+      if (q) {
+        where.push('(title LIKE ? OR description LIKE ? OR area LIKE ? OR category LIKE ?)')
+        args.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`)
+      }
+      if (topicTerms) {
+        where.push(`(${topicTerms.map(() => '(title LIKE ? OR description LIKE ? OR category LIKE ?)').join(' OR ')})`)
+        for (const term of topicTerms) args.push(`%${term}%`, `%${term}%`, `%${term}%`)
+      }
       if (area) { where.push('area LIKE ?'); args.push(`%${area}%`) }
       rows = db.prepare(`SELECT * FROM tasks WHERE ${where.join(' AND ')} ORDER BY created_at DESC LIMIT 50`).all(...args) as any[]
     }
+    if (String((req.query as any).geo ?? '') === '1') fillTaskGeo(rows)
     return { ok: true, data: rows.map((r) => taskView(r, me)) }
   })
 
@@ -108,16 +158,19 @@ export async function taskRoutes(app: FastifyInstance) {
     const coverUrl = typeof b.coverUrl === 'string' && /^\/uploads\/[\w.-]+$/.test(b.coverUrl)
       && db.prepare('SELECT 1 FROM uploads WHERE url = ?').get(b.coverUrl) ? b.coverUrl : null
     const skills = Array.isArray(b.skills) ? b.skills.filter((s: any) => typeof s === 'string').slice(0, 6) : []
+    const picked = parsePoint(b.lng, b.lat)
 
     const id = uid(kind === 'goods' ? 'goods' : 'task')
     db.prepare(
       `INSERT INTO tasks (id, publisher_id, title, description, skills_json, start_at, end_at, area, address,
-         reward_grains, kind, category, stock, status, created_at, updated_at, cover_url)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?, 'open', ?, ?, ?)`,
+         lng, lat, geo_source, reward_grains, kind, category, stock, status, created_at, updated_at, cover_url)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'open', ?, ?, ?)`,
     ).run(id, me.id, title, description, JSON.stringify(skills),
       b.startAt ? String(b.startAt) : null, b.endAt ? String(b.endAt) : null,
       b.area ? String(b.area).slice(0, 40) : (me.area ?? null),
-      b.address ? String(b.address).slice(0, 80) : null, reward, kind,
+      b.address ? String(b.address).slice(0, 80) : null,
+      picked ? picked.lng : null, picked ? picked.lat : null, picked ? 'map' : null,
+      reward, kind,
       b.category ? String(b.category).slice(0, 12) : (kind === 'goods' ? '其他' : null),
       kind === 'goods' && b.stock !== undefined && b.stock !== '' ? Math.max(0, Number(b.stock) || 0) : null,
       nowIso(), nowIso(), coverUrl)
@@ -136,6 +189,26 @@ export async function taskRoutes(app: FastifyInstance) {
       url: `${config.appOrigin}/share/${kind === 'goods' ? 'goods' : 'task'}/${id}`,
     }
     return reply.code(201).send({ ok: true, data: { ...taskView(row, me), share } })
+  })
+
+  app.patch('/api/tasks/:id/location', async (req, reply) => {
+    const me = currentUser(req)
+    if (!me) return fail(reply, 401, 'UNAUTHORIZED', '请先登录')
+    const row = db.prepare('SELECT * FROM tasks WHERE id = ?').get((req.params as any).id) as any
+    if (!row) return fail(reply, 404, 'NOT_FOUND', '不存在')
+    if (row.publisher_id !== me.id) return fail(reply, 403, 'FORBIDDEN', '只有发布者可以标记位置')
+    const b = (req.body ?? {}) as any
+    const reload = () => taskView(db.prepare('SELECT * FROM tasks WHERE id = ?').get(row.id), me)
+    if (b.lng == null || b.lat == null) {
+      db.prepare('UPDATE tasks SET lng = NULL, lat = NULL, geo_source = NULL, updated_at = ? WHERE id = ?').run(nowIso(), row.id)
+      return { ok: true, data: reload() }
+    }
+    const picked = parsePoint(b.lng, b.lat)
+    if (!picked) return fail(reply, 422, 'INVALID_INPUT', '坐标不合法')
+    const address = typeof b.address === 'string' && b.address.trim() ? b.address.trim().slice(0, 80) : null
+    db.prepare("UPDATE tasks SET lng = ?, lat = ?, geo_source = 'map', address = COALESCE(?, address), updated_at = ? WHERE id = ?")
+      .run(picked.lng, picked.lat, address, nowIso(), row.id)
+    return { ok: true, data: reload() }
   })
 
   app.get('/api/tasks/:id', async (req, reply) => {
@@ -201,29 +274,18 @@ export async function taskRoutes(app: FastifyInstance) {
     if (decision === 'reject') {
       const reason = String((req.body ?? {}).reason ?? '').trim()
       if (reason.length < 4) return fail(reply, 422, 'INVALID_INPUT', '驳回需要填写理由')
-      db.prepare(`UPDATE tasks SET status = 'in_progress', reject_count = reject_count + 1, updated_at = ? WHERE id = ?`).run(nowIso(), task.id)
-      taskEvent(task.id, me.id, 'rejected', { reason })
+      if (!rejectTask(task.id, me.id, reason)) return fail(reply, 409, 'TASK_NOT_SUBMITTED', '当前没有待见证的成果')
       return { ok: true, data: taskView(db.prepare('SELECT * FROM tasks WHERE id = ?').get(task.id), me) }
     }
     if (decision !== 'pass') return fail(reply, 422, 'INVALID_INPUT', 'decision 必须是 pass 或 reject')
 
-    const worker = db.prepare('SELECT * FROM users WHERE id = ?').get(task.accepted_by) as any
-    if (!config.rice.mock && !worker?.payee_credential) {
-      return fail(reply, 422, 'PAYEE_NOT_BOUND', '接单人还没有绑定收款应用')
-    }
-
-    try {
-      const pay = await startPayment({
-        payerId: me.id, payeeUserId: worker.id, kind: 'task',
-        amount: task.reward_grains, payload: { taskId: task.id },
-      })
-      db.prepare(`UPDATE tasks SET status = 'awaiting_payment', payment_id = ?, updated_at = ? WHERE id = ?`)
-        .run(pay.paymentId, nowIso(), task.id)
-      taskEvent(task.id, me.id, 'witnessed', { amount: task.reward_grains, paymentId: pay.paymentId })
-      return { ok: true, data: { ...taskView(db.prepare('SELECT * FROM tasks WHERE id = ?').get(task.id), me), checkoutUrl: pay.checkoutUrl } }
-    } catch (e: any) {
-      return fail(reply, 502, e?.code ?? 'RICE_UPSTREAM_ERROR', '无法生成付款单，请稍后重试')
-    }
+    const paymentId = acceptTask(task.id, me.id)
+    if (!paymentId) return fail(reply, 409, 'TASK_NOT_SUBMITTED', '没有有效的待验收成果')
+    let checkoutUrl: string | null = null
+    let paymentError: string | null = null
+    try { checkoutUrl = (await taskCheckout(paymentId)).checkoutUrl }
+    catch (e: any) { paymentError = e?.code ?? 'RICE_UPSTREAM_ERROR' }
+    return { ok: true, data: { ...taskView(db.prepare('SELECT * FROM tasks WHERE id = ?').get(task.id), me), checkoutUrl, paymentError } }
   })
 
   /** 商品：直接用稻米买，钱进提供者的钱包 */
@@ -292,10 +354,15 @@ export async function taskRoutes(app: FastifyInstance) {
     const pay = db.prepare('SELECT * FROM payments WHERE id = ?').get(task.payment_id) as any
     if (!pay || pay.status === 'paid') return fail(reply, 409, 'ALREADY_PAID', '这笔已经付过了')
     try {
-      const intent = await createIntent(pay.external_order_id, pay.amount, payeeCredential(pay.payee_user_id ?? null))
-      return { ok: true, data: { checkoutUrl: assertCheckoutUrl(intent.checkout_url ?? ''), amount: pay.amount } }
+      const checkout = await taskCheckout(pay.id)
+      return { ok: true, data: checkout }
     } catch (e: any) {
-      return fail(reply, 502, e?.code ?? 'RICE_UPSTREAM_ERROR', humanRiceError(e?.code) ?? '支付通道暂时不可用')
+      const message = e?.code === 'PAYEE_NOT_BOUND' ? '接单人尚未绑定收款应用'
+        : e?.code === 'PAYEE_CHANGED' || e?.code === 'MANUAL_REVIEW' ? '原付款单或收款凭证需人工核对，避免重复付款'
+        : e?.code === 'PAYEE_CONFIG_REQUIRED' ? '请收款人绑定收款应用的完整钱包 ID、积分 ID，并配置平台稻米积分 ID'
+        : e?.code === 'PAYMENT_CLOSED' ? '付款单已关闭，请人工核对后处理'
+        : humanRiceError(e?.code) ?? '支付通道暂时不可用'
+      return fail(reply, e?.status === 422 ? 422 : e?.status === 409 ? 409 : 502, e?.code ?? 'RICE_UPSTREAM_ERROR', message)
     }
   })
 

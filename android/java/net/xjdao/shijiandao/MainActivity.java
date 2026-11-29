@@ -9,6 +9,9 @@ import android.net.http.SslCertificate;
 import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -23,8 +26,11 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.ProgressBar;
+import android.widget.TextView;
 import android.widget.Toast;
+import android.util.TypedValue;
 
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
@@ -40,24 +46,44 @@ public class MainActivity extends Activity {
 
     private WebView webView;
     private ProgressBar progress;
+    private FrameLayout splash;
+    private final Handler splashHandler = new Handler(Looper.getMainLooper());
+    private final Handler webInitHandler = new Handler(Looper.getMainLooper());
+    private long splashShownAt;
+    private boolean pageLoaded;
+    private boolean splashGone;
     private ValueCallback<Uri[]> filePathCallback;
     private String pinnedSha256;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        Window window = getWindow();
-        window.setStatusBarColor(Color.parseColor("#0C0A12"));
-        window.setNavigationBarColor(Color.parseColor("#0C0A12"));
-        window.getDecorView().setSystemUiVisibility(0);
+        enterSplashFullscreen();
         pinnedSha256 = loadPinnedFingerprint();
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.parseColor("#0C0A12"));
 
+        buildSplash(root);
+        setContentView(root);
+        // 先绘制欢迎页，再创建可能耗时的 WebView，避免冷启动只看到空白。
+        splash.post(new Runnable() {
+            @Override
+            public void run() {
+                webInitHandler.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        initializeWebView(root);
+                    }
+                }, 100);
+            }
+        });
+    }
+
+    private void initializeWebView(FrameLayout root) {
         webView = new WebView(this);
         webView.setBackgroundColor(Color.parseColor("#0C0A12"));
-        root.addView(webView, new FrameLayout.LayoutParams(
+        root.addView(webView, 0, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -65,11 +91,129 @@ public class MainActivity extends Activity {
         FrameLayout.LayoutParams progressParams = new FrameLayout.LayoutParams(dp(52), dp(52));
         progressParams.gravity = Gravity.CENTER;
         progress.setLayoutParams(progressParams);
-        root.addView(progress);
+        root.addView(progress, 1);
 
-        setContentView(root);
         configureWebView();
         webView.loadUrl(START_URL);
+    }
+
+    private void buildSplash(FrameLayout root) {
+        splash = new FrameLayout(this);
+        splash.setBackgroundColor(Color.parseColor("#0C0A12"));
+
+        ImageView image = new ImageView(this);
+        image.setImageResource(R.drawable.welcome_initial);
+        image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        splash.addView(image, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+
+        final ImageView welcomeText = new ImageView(this);
+        welcomeText.setImageResource(R.drawable.welcome_text);
+        welcomeText.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        welcomeText.setAlpha(0f);
+        splash.addView(welcomeText, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+
+        final TextView enter = new TextView(this);
+        enter.setText("跳过");
+        enter.setTextColor(Color.parseColor("#F2EDF9"));
+        enter.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        enter.setGravity(Gravity.CENTER);
+        enter.setBackgroundResource(R.drawable.splash_enter_bg);
+        enter.setClickable(true);
+        enter.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                finishSplash();
+            }
+        });
+        FrameLayout.LayoutParams enterParams = new FrameLayout.LayoutParams(dp(68), dp(44));
+        enterParams.gravity = Gravity.TOP | Gravity.END;
+        enterParams.topMargin = dp(58);
+        enterParams.rightMargin = dp(24);
+        splash.addView(enter, enterParams);
+
+        root.addView(splash, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // 从第一帧真正显示开始计时，避免启动慢的机器上欢迎页还没画出来就被计时器关掉。
+        splash.post(new Runnable() {
+            @Override
+            public void run() {
+                if (splashShownAt == 0) {
+                    splashShownAt = SystemClock.uptimeMillis();
+                    splashHandler.postDelayed(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (splashGone) return;
+                            welcomeText.animate().alpha(1f).setDuration(900).start();
+                            enter.setText("进入");
+                        }
+                    }, 1200);
+                    postSplashCheck(5000);
+                }
+            }
+        });
+    }
+
+    private void tryHideSplash() {
+        if (splashGone || splash == null) return;
+        if (splashShownAt == 0) {
+            postSplashCheck(100);
+            return;
+        }
+        long elapsed = SystemClock.uptimeMillis() - splashShownAt;
+        if (elapsed < 5000) {
+            postSplashCheck(5000 - elapsed);
+            return;
+        }
+        if (!pageLoaded && elapsed < 8000) {
+            postSplashCheck(300);
+            return;
+        }
+        finishSplash();
+    }
+
+    private void postSplashCheck(long delayMs) {
+        splashHandler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                tryHideSplash();
+            }
+        }, delayMs);
+    }
+
+    private void finishSplash() {
+        if (splashGone || splash == null) return;
+        splashGone = true;
+        splashHandler.removeCallbacksAndMessages(null);
+        splash.animate().alpha(0f).setDuration(260).withEndAction(new Runnable() {
+            @Override
+            public void run() {
+                splash.setVisibility(View.GONE);
+                exitSplashFullscreen();
+                if (webView != null) webView.requestFocus();
+            }
+        }).start();
+    }
+
+    private void enterSplashFullscreen() {
+        Window window = getWindow();
+        window.setStatusBarColor(Color.TRANSPARENT);
+        window.setNavigationBarColor(Color.parseColor("#0C0A12"));
+        window.getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_FULLSCREEN);
+    }
+
+    private void exitSplashFullscreen() {
+        Window window = getWindow();
+        window.setStatusBarColor(Color.parseColor("#0C0A12"));
+        window.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
     }
 
     private int dp(int value) {
@@ -139,13 +283,17 @@ public class MainActivity extends Activity {
 
             @Override
             public void onPageFinished(WebView view, String url) {
+                pageLoaded = true;
                 progress.setVisibility(View.GONE);
+                tryHideSplash();
             }
 
             @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 if (request.isForMainFrame()) {
+                    pageLoaded = true;
                     progress.setVisibility(View.GONE);
+                    tryHideSplash();
                     Toast.makeText(MainActivity.this, "网络连接失败，请检查网络后重试", Toast.LENGTH_LONG).show();
                 }
             }
@@ -312,6 +460,9 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        splashHandler.removeCallbacksAndMessages(null);
+        webInitHandler.removeCallbacksAndMessages(null);
+        if (splash != null) splash.animate().cancel();
         if (webView != null) {
             webView.loadUrl("about:blank");
             webView.destroy();

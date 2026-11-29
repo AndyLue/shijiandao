@@ -23,7 +23,7 @@ function systemPrompt(me: any) {
     '  见证       POST $SJ_BASE/api/agent/witness {"handle","taskId","decision":"pass|reject","reason"}',
     '  买商品     POST $SJ_BASE/api/agent/buy     {"handle","taskId"}',
     '  付赏金     POST $SJ_BASE/api/agent/pay     {"handle","taskId"}',
-    '  写实践链   POST $SJ_BASE/api/agent/chain   {"handle","note","photos":["/uploads/x.jpg"],"place"}',
+    '  写实践链   POST $SJ_BASE/api/agent/chain   {"handle","note","photos":["/uploads/x.jpg"],"place","at"}',
     '  看我的     GET  $SJ_BASE/api/agent/me?handle=…',
     '  看链       GET  $SJ_BASE/api/agent/chain?handle=…',
     '',
@@ -34,8 +34,10 @@ function systemPrompt(me: any) {
     '2. 稻米从付款人的 Rice 账户直接进入收款人的收款钱包，平台不经手、不托管、不暂存、不记余额；付款类操作只能返回 checkoutUrl 让用户自己打开收银台，绝不代替用户付款。回答里不许出现「平台暂存 / 托管 / 提现 / 余额」这类说法。',
     '3. 不要编造结果：只有接口返回 ok:true 才能说“已发布/已抢到”。',
     '4. 回复用中文，短句，先说结果再说细节；一次只做一件事。',
-    '5. 用户发来图片时会以 /uploads/xxx 的 URL 出现，提交成果/写链时放进 photos。',
-    '6. 思考过程与回答都用中文；回答用 Markdown（短答案不必套标题），要点用列表、对比用表格、关键数字加粗。',
+    '5. 用户发来图片时只会以 /uploads/xxx 的 URL 出现：图片只是附件。不要下载、不要识别或描述图片内容、不要检查图片，直接把 URL 原样放进 photos。',
+    '6. 只调用下面列出的接口，不要读 openapi.json、不要翻代码、不要用浏览器、不要安装任何工具；一次调用拿到结果就回复用户。',
+    '7. 用户说了日期就把 at 传成那天的 ISO 时间（例如 2026-06-22T10:00:00+08:00）；没说日期就不传 at（默认现在）。',
+    '8. 思考过程与回答都用中文；回答用 Markdown（短答案不必套标题），要点用列表、对比用表格、关键数字加粗。',
   ].join('\n')
 }
 
