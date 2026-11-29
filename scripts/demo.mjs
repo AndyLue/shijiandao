@@ -55,12 +55,17 @@ for (const [c, h] of [[alice, 'alice'], [bob, 'bob']]) {
 console.log('收款应用已绑定：alice / bob')
 
 const tasks = [
-  { kind: 'goods', category: '住宿', title: '陈家铺老屋 · 住一晚', description: '一晚含早粥，需提前三天预约。土灶、天井、能看云海。', area: '浙江松阳', rewardGrains: '80', address: '陈家铺村 17 号', stock: 3 },
-  { kind: 'goods', category: '餐饮', title: '沙溪周五市集 · 半日向导', description: '周五上午 9 点戏台旁集合，带你认白族吃食与手艺，雨天照常。', area: '云南大理', rewardGrains: '30', stock: 20 },
-  { kind: 'task', title: '帮忙拍一组村口老屋的晨光照片', description: '早上七点前后，拍 8 张老屋立面与屋脊细节，附一段说明。照片要原图。', skills: ['摄影'], area: '浙江松阳', rewardGrains: '60' },
-  { kind: 'task', title: '给红糖坊写一段产品文案', description: '今年冬至开锅，需要一段 200 字左右的介绍，要有工艺细节，不要空话。', skills: ['文案'], area: '浙江松阳', rewardGrains: '25' },
+  { kind: 'goods', category: '住宿', cover: 2, title: '陈家铺老屋 · 住一晚', description: '一晚含早粥，需提前三天预约。土灶、天井、能看云海。', area: '浙江松阳', rewardGrains: '80', address: '陈家铺村 17 号', stock: 3 },
+  { kind: 'goods', category: '餐饮', cover: 4, title: '沙溪周五市集 · 半日向导', description: '周五上午 9 点戏台旁集合，带你认白族吃食与手艺，雨天照常。', area: '云南大理', rewardGrains: '30', stock: 20 },
+  { kind: 'task', cover: 1, title: '帮忙拍一组村口老屋的晨光照片', description: '早上七点前后，拍 8 张老屋立面与屋脊细节，附一段说明。照片要原图。', skills: ['摄影'], area: '浙江松阳', rewardGrains: '60' },
+  { kind: 'task', cover: 5, title: '给红糖坊写一段产品文案', description: '今年冬至开锅，需要一段 200 字左右的介绍，要有工艺细节，不要空话。', skills: ['文案'], area: '浙江松阳', rewardGrains: '25' },
 ]
 for (const t of tasks) {
+  if (t.cover) {
+    const up = await alice.call('POST', '/api/uploads', { dataUrl: photo(t.cover) })
+    if (up.json?.data?.url) t.coverUrl = up.json.data.url
+    delete t.cover
+  }
   const r = await alice.call('POST', '/api/tasks', t)
   console.log(`发布「${t.title}」 ->`, r.status === 201 ? r.json.data.id : r.text)
 }

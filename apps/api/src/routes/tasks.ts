@@ -39,6 +39,7 @@ export function taskView(task: any, viewer: SessionUser | null) {
     id: task.id, title: task.title, description: task.description,
     skills: JSON.parse(task.skills_json || '[]'),
     category: task.category ?? null,
+    coverUrl: task.cover_url ?? null,
     startAt: task.start_at, endAt: task.end_at, area: task.area, address: task.address,
     rewardGrains: task.reward_grains, status: task.status, kind,
     stock: task.stock ?? null, soldCount: task.sold_count ?? 0,
@@ -75,8 +76,9 @@ export async function taskRoutes(app: FastifyInstance) {
     } else {
       const q = String(q0.q ?? '').trim().slice(0, 30)
       const area = String(q0.area ?? '').trim().slice(0, 20)
-      const where = [`status = 'open'`, `kind = ?`]
-      const args: any[] = [kind]
+      const where = [`status = 'open'`]
+      const args: any[] = []
+      if (kind !== 'all') { where.push('kind = ?'); args.push(kind) }
       if (q) { where.push('(title LIKE ? OR description LIKE ?)'); args.push(`%${q}%`, `%${q}%`) }
       if (area) { where.push('area LIKE ?'); args.push(`%${area}%`) }
       rows = db.prepare(`SELECT * FROM tasks WHERE ${where.join(' AND ')} ORDER BY created_at DESC LIMIT 50`).all(...args) as any[]
@@ -95,20 +97,23 @@ export async function taskRoutes(app: FastifyInstance) {
     if (title.length < 2 || title.length > 40) return fail(reply, 422, 'INVALID_INPUT', '标题 2–40 字')
     if (description.length < (kind === 'goods' ? 4 : 10)) return fail(reply, 422, 'INVALID_INPUT', '说明太短')
     if (!isCanonicalAmount(reward)) return fail(reply, 422, 'INVALID_INPUT', '稻米必须是正整数')
+    // 封图只接受本站上传产物，避免外链
+    const coverUrl = typeof b.coverUrl === 'string' && /^\/uploads\/[\w.-]+$/.test(b.coverUrl)
+      && db.prepare('SELECT 1 FROM uploads WHERE url = ?').get(b.coverUrl) ? b.coverUrl : null
     const skills = Array.isArray(b.skills) ? b.skills.filter((s: any) => typeof s === 'string').slice(0, 6) : []
 
     const id = uid(kind === 'goods' ? 'goods' : 'task')
     db.prepare(
       `INSERT INTO tasks (id, publisher_id, title, description, skills_json, start_at, end_at, area, address,
-         reward_grains, kind, category, stock, status, created_at, updated_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?, 'open', ?, ?)`,
+         reward_grains, kind, category, stock, status, created_at, updated_at, cover_url)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?, 'open', ?, ?, ?)`,
     ).run(id, me.id, title, description, JSON.stringify(skills),
       b.startAt ? String(b.startAt) : null, b.endAt ? String(b.endAt) : null,
       b.area ? String(b.area).slice(0, 40) : (me.area ?? null),
       b.address ? String(b.address).slice(0, 80) : null, reward, kind,
       b.category ? String(b.category).slice(0, 12) : (kind === 'goods' ? '其他' : null),
       kind === 'goods' && b.stock !== undefined && b.stock !== '' ? Math.max(0, Number(b.stock) || 0) : null,
-      nowIso(), nowIso())
+      nowIso(), nowIso(), coverUrl)
     taskEvent(id, me.id, 'created', { reward, kind })
     const row = db.prepare('SELECT * FROM tasks WHERE id = ?').get(id) as any
     // 发布即同步：生成分享文案，客户端立刻复制并打开乡建广场的发布页

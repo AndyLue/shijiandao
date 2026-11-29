@@ -153,7 +153,7 @@ export async function authRoutes(app: FastifyInstance) {
       ).run(uid, token.access_token, scope, iso(Date.now() + expiresIn * 1000), nowIso())
 
       const session = createSession(uid)
-      setSessionCookie(reply, session.token)
+      setSessionCookie(reply, session.token, req)
       const row = db.prepare('SELECT onboarded_at FROM users WHERE id = ?').get(uid) as any
       const next = row?.onboarded_at ? safeRedirect(attempt.redirect_to) : `/onboarding?next=${encodeURIComponent(attempt.redirect_to ?? '/')}`
       return reply.code(303).header('location', next).send()
@@ -172,7 +172,7 @@ export async function authRoutes(app: FastifyInstance) {
     })
     if (handle === config.devAdminHandle) db.prepare('UPDATE users SET is_admin = 1 WHERE id = ?').run(uid)
     const token = createSession(uid)
-    setSessionCookie(reply, token)
+    setSessionCookie(reply, token, req)
     const row = db.prepare('SELECT * FROM users WHERE id = ?').get(uid) as any
     return { ok: true, data: { token, user: publicUser(row) } }
   })

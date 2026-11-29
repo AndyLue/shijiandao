@@ -321,6 +321,13 @@ CREATE TABLE IF NOT EXISTS share_events (
 );
 `)
 
+// 轻量迁移：老库补列（SQLite 不支持 ADD COLUMN IF NOT EXISTS）
+for (const ddl of [
+  'ALTER TABLE tasks ADD COLUMN cover_url TEXT',
+]) {
+  try { db.exec(ddl) } catch { /* 已存在 */ }
+}
+
 export const nowIso = () => new Date().toISOString()
 export const iso = (ms: number) => new Date(ms).toISOString()
 export const uid = (p = '') => {

@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
-import type { FastifyReply, FastifyRequest } from 'fastify'
+import type { FastifyReply, FastifyRequest, FastifyRequest } from 'fastify'
 import { db, iso, nowIso, uid } from './db.ts'
 import { config } from './config.ts'
 
@@ -53,12 +53,15 @@ export function currentUser(req: FastifyRequest): SessionUser | null {
   return row
 }
 
-function attrs(maxAge: number) {
-  const secure = config.appOrigin.startsWith('https://') ? '; Secure' : ''
-  return `; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure}`
+function attrs(maxAge: number, req?: FastifyRequest) {
+  // Secure 跟随实际请求协议：隧道/生产是 https，局域网 http 调试则不能带 Secure，
+  // 否则浏览器会丢弃 cookie，出现"登录成功但仍是未登录"
+  const proto = req ? String(req.headers['x-forwarded-proto'] ?? req.protocol).split(',')[0].trim() : ''
+  const secure = req ? proto === 'https' : config.appOrigin.startsWith('https://')
+  return `; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? '; Secure' : ''}`
 }
-export function setSessionCookie(reply: FastifyReply, token: string) {
-  reply.header('set-cookie', `${config.cookieName}=${token}${attrs(30 * 24 * 3600)}`)
+export function setSessionCookie(reply: FastifyReply, token: string, req?: FastifyRequest) {
+  reply.header('set-cookie', `${config.cookieName}=${token}${attrs(30 * 24 * 3600, req)}`)
 }
 export function clearSessionCookie(reply: FastifyReply) {
   reply.header('set-cookie', `${config.cookieName}=${attrs(0)}`)
