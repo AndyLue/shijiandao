@@ -9,11 +9,27 @@ export default function Home() {
   const [tasks, setTasks] = useState<Task[]>([])
   const [wallet, setWallet] = useState<WalletData | null>(null)
   const [loading, setLoading] = useState(true)
+  const [picks, setPicks] = useState<{ id: string; title: string; score: number; reason: string }[] | null>(null)
+  const [aiSource, setAiSource] = useState('')
+  const [aiBusy, setAiBusy] = useState(false)
 
   useEffect(() => {
     api.get<Task[]>('/api/tasks?scope=open').then(setTasks).catch(() => {}).finally(() => setLoading(false))
     if (user) api.get<WalletData>('/api/wallet').then(setWallet).catch(() => {})
   }, [user])
+
+  async function aiPick() {
+    setAiBusy(true)
+    try {
+      const r = await api.post<{ picks: any[]; source: string }>('/api/ai/recommend')
+      setPicks(r.picks); setAiSource(r.source)
+    } catch { /* 静默：AI 只是加分项 */ }
+    finally { setAiBusy(false) }
+  }
+
+  const ordered = picks
+    ? picks.map((p) => tasks.find((t) => t.id === p.id)).filter(Boolean) as Task[]
+    : tasks
 
   return (
     <div className="wrap page">
@@ -44,14 +60,32 @@ export default function Home() {
             <span className="eyebrow">适合我接的</span>
             <h2>正在等人认领的任务</h2>
           </div>
-          <Link className="btn btn-ghost btn-sm" to="/tasks/new">发布</Link>
+          <div className="row gap">
+            <button className="btn btn-ghost btn-sm" onClick={aiPick} disabled={aiBusy || !user}>
+              {aiBusy ? '正在挑…' : '让时鉴帮我挑'}
+            </button>
+            <Link className="btn btn-ghost btn-sm" to="/tasks/new">发布</Link>
+          </div>
         </header>
+        {picks && picks.length > 0 && (
+          <div className="ai-card">
+            <div className="row between">
+              <span className="eyebrow" style={{ margin: 0 }}>AI 匹配说明</span>
+              <span className="muted small">{aiSource === 'rules' ? '规则排序（智能体不可用时的降级）' : 'Hermes · shijian'}</span>
+            </div>
+            <ol>
+              {picks.slice(0, 3).map((p) => (
+                <li key={p.id}><b>{p.title}</b><span className="muted small"> · {p.reason}</span></li>
+              ))}
+            </ol>
+          </div>
+        )}
         {loading && <p className="muted small">正在找活…</p>}
         {!loading && tasks.length === 0 && (
           <Empty text="还没有待匹配的任务。成为第一个发布的人。" action={<Link className="btn" to="/tasks/new">发布任务</Link>} />
         )}
         <div className="grid-2">
-          {tasks.map((t) => <TaskCard key={t.id} task={t} />)}
+          {ordered.map((t) => <TaskCard key={t.id} task={t} />)}
         </div>
       </section>
 

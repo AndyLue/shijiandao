@@ -12,6 +12,7 @@ import { walletRoutes } from './routes/wallet.ts'
 import { adminRoutes } from './routes/admin.ts'
 import { shareRoutes } from './routes/share.ts'
 import { uploadRoutes } from './routes/uploads.ts'
+import { aiRoutes } from './ai.ts'
 import { buildShareText, TASK_STATUS } from './shared.ts'
 
 const app = Fastify({
@@ -84,6 +85,7 @@ await app.register(walletRoutes)
 await app.register(adminRoutes)
 await app.register(shareRoutes)
 await app.register(uploadRoutes)
+await app.register(aiRoutes)
 
 /* ---------- mock 收银台 ---------- */
 app.get('/mock-checkout/:id', async (req, reply) => {

@@ -18,9 +18,29 @@ export default function Onboarding() {
   const [slots, setSlots] = useState<string[]>(user?.slots ?? [])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [draft, setDraft] = useState('')
+  const [aiBusy, setAiBusy] = useState(false)
+  const [aiReply, setAiReply] = useState('')
+  const [aiSource, setAiSource] = useState('')
 
   const toggle = (arr: string[], set: (v: string[]) => void) => (s: string) =>
     set(arr.includes(s) ? arr.filter((x) => x !== s) : [...arr, s])
+
+  async function aiFill() {
+    if (!draft.trim()) return
+    setAiBusy(true); setAiReply(''); setError('')
+    try {
+      const r = await api.post<{ card: any; source: string }>('/api/ai/card', { text: draft })
+      const c = r.card
+      if (c.nickname) setNickname(c.nickname)
+      if (c.bio) setBio(c.bio)
+      if (c.area) setArea(c.area)
+      if (Array.isArray(c.skills) && c.skills.length) setSkills([...new Set([...skills, ...c.skills])].slice(0, 8))
+      if (Array.isArray(c.slots) && c.slots.length) setSlots([...new Set([...slots, ...c.slots])].slice(0, 6))
+      setAiSource(r.source)
+      setAiReply([c.reply, c.missing?.length ? `还缺：${c.missing.join('、')}` : ''].filter(Boolean).join(' · '))
+    } catch (e: any) { setError(e.message) } finally { setAiBusy(false) }
+  }
 
   async function save(skip = false) {
     setBusy(true); setError('')
@@ -38,6 +58,19 @@ export default function Onboarding() {
       <span className="eyebrow">第一次来</span>
       <h1>让别人知道怎么找你</h1>
       <p className="muted">这一步只影响推荐准不准，随时可跳过。认证与信任分来自 xjdao，不在这里填。</p>
+
+      <div className="ai-card">
+        <span className="eyebrow" style={{ margin: 0 }}>让时鉴帮我填</span>
+        <textarea rows={3} value={draft} onChange={(e) => setDraft(e.target.value)}
+          placeholder="一句话就行：我在哪、会什么、什么时候有空。" />
+        <div className="row gap" style={{ marginTop: 8 }}>
+          <button type="button" className="btn btn-sm" onClick={aiFill} disabled={aiBusy || !draft.trim()}>
+            {aiBusy ? '正在整理…' : '整理成时鉴卡'}
+          </button>
+          {aiSource && <span className="muted small">{aiSource === 'rules' ? '规则抽取' : 'Hermes · shijian'}</span>}
+        </div>
+        {aiReply && <p className="hint">{aiReply}</p>}
+      </div>
 
       <div className="form">
         <label className="field"><span>昵称</span><input value={nickname} onChange={(e) => setNickname(e.target.value)} maxLength={24} /></label>

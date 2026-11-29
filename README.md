@@ -103,6 +103,30 @@ rice_entries(user_id, kind, available_delta, frozen_delta, ref_type, ref_id, ide
 
 ---
 
+## 4.5 智能体（可选，不阻塞主流程）
+
+`apps/api/src/ai.ts` 把两件事交给 Hermes profile `shijian`：
+
+| 接口 | 用途 |
+| --- | --- |
+| `POST /api/ai/card` | 自然语言 → 时鉴卡草稿（nickname / bio / skills / slots / area / missing / reply） |
+| `POST /api/ai/recommend` | 从当前待匹配任务里挑 Top5，附技能/时间/距离依据 |
+| `GET /api/ai/health` | 探活，返回走的是 api 还是 cli |
+
+三种模式（`.env`）：
+
+```dotenv
+HERMES_MODE=auto        # auto | api | cli | off
+HERMES_PROFILE=shijian
+HERMES_BIN=/Users/andy/.hermes/hermes-agent/.hermes/bin/hermes
+HERMES_BASE_URL=http://127.0.0.1:8646
+HERMES_API_KEY=<profile 自己的 key>
+HERMES_MODEL=deepseek-v4-flash
+```
+
+`auto` 先打 OpenAI 兼容端点，失败则回落到 `hermes -p shijian -z`，再失败则用规则抽取/规则排序。
+**AI 永远不写库**：返回的是草稿，用户在界面上确认后才走普通接口落库。
+
 ## 5. 数据模型
 
 ```

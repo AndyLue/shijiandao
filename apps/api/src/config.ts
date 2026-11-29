@@ -33,6 +33,17 @@ export const config = {
     orderTtlMs: 30 * 60 * 1000,
   },
 
+  hermes: {
+    /** auto | api | cli | off */
+    mode: str(env.HERMES_MODE, 'auto'),
+    profile: str(env.HERMES_PROFILE, 'shijian'),
+    bin: str(env.HERMES_BIN, 'hermes'),
+    baseUrl: str(env.HERMES_BASE_URL),
+    apiKey: str(env.HERMES_API_KEY),
+    model: str(env.HERMES_MODEL, 'deepseek-v4-flash'),
+    timeoutMs: Number(str(env.HERMES_TIMEOUT_MS, '60000')),
+  },
+
   composeUrl: str(env.XJDAO_COMPOSE_URL, 'https://xjdao.net/compose'),
 
   rules: {
