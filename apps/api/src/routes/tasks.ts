@@ -1,13 +1,15 @@
 import type { FastifyInstance } from 'fastify'
 import { config } from '../config.ts'
-import { db, nowIso, tx, uid } from '../db.ts'
+import { db, iso, nowIso, tx, uid } from '../db.ts'
 import { matchCandidates } from '../match.ts'
 import { isCanonicalAmount } from '../shared.ts'
 import { currentUser, type SessionUser } from '../session.ts'
 import { acceptTask, startPayment, taskCheckout } from './payments.ts'
-import { humanRiceError } from '../rice.ts'
+import { acceptTaskMulti, joinTask, leaveTask, removeWorker, submitWork, workersOf, WorkError, rejectWorkers } from '../task-workers.ts'
+import { humanRiceError, RiceError } from '../rice.ts'
 import { buildShareText } from '../shared.ts'
 import { amapReady, geocodeAddress, parsePoint } from '../geo.ts'
+import { cleanPhotos, photosOf, stripPhotoMentions } from '../photos.ts'
 
 /**
  * 市场：
@@ -21,7 +23,8 @@ const fail = (reply: any, s: number, code: string, msg: string) =>
 
 const brief = (r: any) => r && ({
   id: r.id, handle: r.handle, nickname: r.nickname ?? r.handle, area: r.area ?? null,
-  payeeReady: !!r.payee_credential,
+  avatarUrl: r.avatar_url ?? null,
+  payeeReady: !!r.payee_credential && !!r.payee_wallet_id && !!r.payee_point_id,
 })
 
 export function taskEvent(taskId: string, actorId: string | null, kind: string, payload?: any) {
@@ -29,10 +32,35 @@ export function taskEvent(taskId: string, actorId: string | null, kind: string, 
     .run(uid('tev'), taskId, actorId, kind, payload ? JSON.stringify(payload) : null, nowIso())
 }
 
+/** 商品下单：在事务里检查库存和未支付订单，避免两个人同时下单把库存卖超 */
+export function reserveGoodsOrder(taskId: string, buyerId: string): string {
+  return tx(() => {
+    const task = db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId) as any
+    if (!task) throw new RiceError(404, 'NOT_FOUND')
+    if ((task.kind ?? 'task') !== 'goods') throw new RiceError(409, 'NOT_A_GOODS')
+    if (task.status !== 'open') throw new RiceError(409, 'NOT_AVAILABLE')
+    if (task.publisher_id === buyerId) throw new RiceError(403, 'SELF_BUY')
+    // 超过收银台有效期的 pending 单不再占库存
+    db.prepare(`UPDATE orders SET status='expired' WHERE goods_id=? AND status='pending' AND created_at < ?`)
+      .run(task.id, iso(Date.now() - config.rice.orderTtlMs))
+    if (task.stock != null) {
+      const pending = (db.prepare(`SELECT COUNT(*) AS n FROM orders WHERE goods_id=? AND status='pending'`).get(task.id) as any).n ?? 0
+      if ((task.sold_count ?? 0) + pending >= task.stock) throw new RiceError(409, 'SOLD_OUT')
+    }
+    const orderId = uid('ord')
+    db.prepare(
+      `INSERT INTO orders (id, goods_id, seller_id, buyer_id, amount, status, created_at)
+       VALUES (?,?,?,?,?, 'pending', ?)`,
+    ).run(orderId, task.id, task.publisher_id, buyerId, task.reward_grains, nowIso())
+    return orderId
+  })
+}
+
 export function rejectTask(taskId: string, actorId: string, reason: string, via?: string) {
   return tx(() => {
     const update = db.prepare(`UPDATE tasks SET status='in_progress', reject_count=reject_count+1, updated_at=? WHERE id=? AND publisher_id=? AND status='submitted'`).run(nowIso(), taskId, actorId)
     if (!Number(update.changes)) return false
+    rejectWorkers(taskId)
     taskEvent(taskId, actorId, 'rejected', { reason, ...(via ? { via } : {}) })
     return true
   })
@@ -40,35 +68,80 @@ export function rejectTask(taskId: string, actorId: string, reason: string, via?
 
 export function taskView(task: any, viewer: SessionUser | null) {
   const publisher = db.prepare('SELECT * FROM users WHERE id = ?').get(task.publisher_id) as any
-  const worker = task.accepted_by
-    ? (db.prepare('SELECT * FROM users WHERE id = ?').get(task.accepted_by) as any) : null
-  const lastSub = db.prepare('SELECT * FROM submissions WHERE task_id = ? ORDER BY seq DESC LIMIT 1').get(task.id) as any
   const kind = task.kind ?? 'task'
+  const workers = kind === 'task' ? workersOf(task) : []
+  const workerIds = workers.map((w) => w.user_id)
+  const workerUsers = new Map<string, any>()
+  for (const id of workerIds) workerUsers.set(id, db.prepare('SELECT * FROM users WHERE id = ?').get(id))
+  const worker = task.accepted_by ? workerUsers.get(task.accepted_by) ?? null : null
+  const lastSub = db.prepare('SELECT * FROM submissions WHERE task_id = ? ORDER BY seq DESC LIMIT 1').get(task.id) as any
+  const slots = Math.max(1, Number(task.slots) || 1)
+  const reserved = kind === 'goods' && task.stock != null
+    ? ((db.prepare(`SELECT COUNT(*) AS n FROM orders WHERE goods_id=? AND status='pending' AND created_at >= ?`).get(task.id, iso(Date.now() - config.rice.orderTtlMs)) as any)?.n ?? 0)
+    : 0
+  const joined = workers.length
+  const isWorker = !!viewer && workerIds.includes(viewer.id)
+  const myWorker = viewer ? workers.find((w) => w.user_id === viewer.id) ?? null : null
+  const mineSub = viewer
+    ? db.prepare('SELECT * FROM submissions WHERE task_id = ? AND user_id = ? ORDER BY seq DESC LIMIT 1').get(task.id, viewer.id) as any
+    : null
+  const rejectedAfterMine = mineSub
+    ? !!db.prepare("SELECT 1 FROM task_events WHERE task_id = ? AND kind = 'rejected' AND created_at > ? LIMIT 1").get(task.id, mineSub.created_at)
+    : false
+  const canSubmit = !!myWorker && ['in_progress', 'submitted'].includes(task.status) && (!myWorker.submitted_at || rejectedAfterMine)
+
+  const photos = photosOf(task)
+  const description = photos.length ? stripPhotoMentions(task.description) : task.description
 
   return {
-    id: task.id, title: task.title, description: task.description,
+    id: task.id, title: task.title, description,
     skills: JSON.parse(task.skills_json || '[]'),
     category: task.category ?? null,
-    coverUrl: task.cover_url ?? null,
+    coverUrl: photos[0] ?? null,
+    photos,
     startAt: task.start_at, endAt: task.end_at, area: task.area, address: task.address,
     lng: task.lng ?? null, lat: task.lat ?? null, geoSource: task.geo_source ?? null,
     rewardGrains: task.reward_grains, status: task.status, kind,
+    slots, joined,
+    perShare: joined ? (workers[0].share ?? null) : null,
+    workers: workers.map((w) => {
+      const u = workerUsers.get(w.user_id)
+      return {
+        id: viewer && task.publisher_id === viewer.id ? w.user_id : undefined,
+        handle: u?.handle ?? '', nickname: u?.nickname ?? u?.handle ?? '邻居', avatarUrl: u?.avatar_url ?? null,
+        share: w.share ?? null, joinedAt: w.joined_at,
+        submitted: !!w.submitted_at, accepted: !!w.accepted_at,
+      }
+    }),
     stock: task.stock ?? null, soldCount: task.sold_count ?? 0,
-    remaining: task.stock == null ? null : Math.max(0, task.stock - (task.sold_count ?? 0)),
+    remaining: task.stock == null ? null : Math.max(0, task.stock - (task.sold_count ?? 0) - reserved),
     rejectCount: task.reject_count, createdAt: task.created_at,
     submittedAt: task.submitted_at, finishedAt: task.finished_at,
     paymentId: task.payment_id ?? null,
+    payments: viewer && task.publisher_id === viewer.id && kind === 'task'
+      ? (db.prepare(`SELECT id, amount, status, payee_user_id FROM payments WHERE kind='task' AND json_extract(payload_json,'$.taskId')=? ORDER BY created_at, rowid`).all(task.id) as any[])
+        .map((p) => {
+          const u = workerUsers.get(p.payee_user_id)
+          return { id: p.id, amount: p.amount, status: p.status, workerId: p.payee_user_id, handle: u?.handle ?? '', nickname: u?.nickname ?? u?.handle ?? '邻居' }
+        })
+      : undefined,
     publisher: brief(publisher),
     worker: brief(worker),
-    canClaim: !!viewer && kind === 'task' && task.status === 'open' && task.publisher_id !== viewer.id,
+    canClaim: !!viewer && kind === 'task' && ['open', 'in_progress'].includes(task.status) &&
+      task.publisher_id !== viewer.id && joined < slots && !isWorker,
     canBuy: !!viewer && kind === 'goods' && task.status === 'open' && task.publisher_id !== viewer.id &&
-      (task.stock == null || (task.sold_count ?? 0) < task.stock),
+      (task.stock == null || (task.sold_count ?? 0) + reserved < task.stock),
     isPublisher: !!viewer && task.publisher_id === viewer.id,
-    isWorker: !!viewer && task.accepted_by === viewer.id,
+    isWorker,
     latestSubmission: lastSub ? {
       id: lastSub.id, note: lastSub.note, photos: JSON.parse(lastSub.photos_json || '[]'),
       hash: lastSub.photo_hash, seq: lastSub.seq, createdAt: lastSub.created_at,
     } : null,
+    mySubmission: mineSub ? {
+      id: mineSub.id, note: mineSub.note, photos: JSON.parse(mineSub.photos_json || '[]'),
+      hash: mineSub.photo_hash, seq: mineSub.seq, createdAt: mineSub.created_at,
+    } : null,
+    canSubmit,
   }
 }
 
@@ -76,8 +149,12 @@ const TOPIC_TERMS: Record<string, readonly string[]> = {
   '住宿': ['住宿'],
   '美食': ['美食', '餐饮'],
   '活动': ['活动'],
-  '生态农场': ['生态农场'],
-  '青年社区': ['青年社区'],
+  // 物品：老数据里的「手艺 / 其他」也算物品
+  '物品': ['物品', '手艺', '其他'],
+}
+/** 「任务」按发布类型筛，不靠标题里有没有这个词 */
+const TOPIC_KIND: Record<string, 'task' | 'goods'> = {
+  '任务': 'task',
 }
 
 /** 地图模式：给只有文字地点的发布补坐标；成功/失败都落库，避免每次加载都打高德 */
@@ -110,7 +187,7 @@ export async function taskRoutes(app: FastifyInstance) {
     const kind = String(q.kind ?? 'task')
     let rows: any[] = []
     if (scope === 'claimed') {
-      rows = me ? db.prepare(`SELECT * FROM tasks WHERE accepted_by = ? ORDER BY created_at DESC LIMIT 50`).all(me.id) as any[] : []
+      rows = me ? db.prepare(`SELECT * FROM tasks WHERE accepted_by = ? OR id IN (SELECT task_id FROM task_workers WHERE user_id = ?) ORDER BY created_at DESC LIMIT 50`).all(me.id, me.id) as any[] : []
     } else if (scope === 'published') {
       rows = me ? db.prepare(`SELECT * FROM tasks WHERE publisher_id = ? ORDER BY created_at DESC LIMIT 50`).all(me.id) as any[] : []
     } else {
@@ -118,10 +195,12 @@ export async function taskRoutes(app: FastifyInstance) {
       const area = String(q0.area ?? '').trim().slice(0, 20)
       const topic = String(q0.topic ?? '').trim()
       const topicTerms = Object.prototype.hasOwnProperty.call(TOPIC_TERMS, topic) ? TOPIC_TERMS[topic] : undefined
-      if (topic && !topicTerms) return fail(reply, 400, 'INVALID_TOPIC', '未知的搜索分类')
+      const topicKind = Object.prototype.hasOwnProperty.call(TOPIC_KIND, topic) ? TOPIC_KIND[topic] : undefined
+      if (topic && !topicTerms && !topicKind) return fail(reply, 400, 'INVALID_TOPIC', '未知的搜索分类')
       const where = [`status = 'open'`]
       const args: any[] = []
-      if (kind !== 'all') { where.push('kind = ?'); args.push(kind) }
+      if (topicKind) { where.push('kind = ?'); args.push(topicKind) }
+      else if (kind !== 'all') { where.push('kind = ?'); args.push(kind) }
       if (q) {
         where.push('(title LIKE ? OR description LIKE ? OR area LIKE ? OR category LIKE ?)')
         args.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`)
@@ -154,17 +233,22 @@ export async function taskRoutes(app: FastifyInstance) {
     if (title.length < 2 || title.length > 40) return fail(reply, 422, 'INVALID_INPUT', '标题 2–40 字')
     if (description.length < (kind === 'goods' ? 4 : 10)) return fail(reply, 422, 'INVALID_INPUT', '说明太短')
     if (!isCanonicalAmount(reward)) return fail(reply, 422, 'INVALID_INPUT', '稻米必须是正整数')
-    // 封图只接受本站上传产物，避免外链
-    const coverUrl = typeof b.coverUrl === 'string' && /^\/uploads\/[\w.-]+$/.test(b.coverUrl)
+    // 照片只接受本站上传产物，最多 9 张；第一张同时当封面
+    const photos = cleanPhotos(b.photos)
+    const legacyCover = typeof b.coverUrl === 'string' && /^\/uploads\/[\w.-]+$/.test(b.coverUrl)
       && db.prepare('SELECT 1 FROM uploads WHERE url = ?').get(b.coverUrl) ? b.coverUrl : null
+    const coverUrl = legacyCover ?? photos[0] ?? null
     const skills = Array.isArray(b.skills) ? b.skills.filter((s: any) => typeof s === 'string').slice(0, 6) : []
+    // 多人任务：发布时说清需要几个人，赏金在人数满时平均分（余数给先接的人）
+    const slots = kind === 'task' ? Math.min(8, Math.max(1, Number(b.slots) || 1)) : 1
     const picked = parsePoint(b.lng, b.lat)
+    if (!picked) return fail(reply, 422, 'INVALID_INPUT', '请先在地图上选择地点')
 
     const id = uid(kind === 'goods' ? 'goods' : 'task')
     db.prepare(
       `INSERT INTO tasks (id, publisher_id, title, description, skills_json, start_at, end_at, area, address,
-         lng, lat, geo_source, reward_grains, kind, category, stock, status, created_at, updated_at, cover_url)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'open', ?, ?, ?)`,
+         lng, lat, geo_source, reward_grains, kind, category, stock, slots, photos_json, status, created_at, updated_at, cover_url)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'open', ?, ?, ?)`,
     ).run(id, me.id, title, description, JSON.stringify(skills),
       b.startAt ? String(b.startAt) : null, b.endAt ? String(b.endAt) : null,
       b.area ? String(b.area).slice(0, 40) : (me.area ?? null),
@@ -173,6 +257,8 @@ export async function taskRoutes(app: FastifyInstance) {
       reward, kind,
       b.category ? String(b.category).slice(0, 12) : (kind === 'goods' ? '其他' : null),
       kind === 'goods' && b.stock !== undefined && b.stock !== '' ? Math.max(0, Number(b.stock) || 0) : null,
+      slots,
+      JSON.stringify(photos),
       nowIso(), nowIso(), coverUrl)
     taskEvent(id, me.id, 'created', { reward, kind })
     const row = db.prepare('SELECT * FROM tasks WHERE id = ?').get(id) as any
@@ -200,7 +286,8 @@ export async function taskRoutes(app: FastifyInstance) {
     const b = (req.body ?? {}) as any
     const reload = () => taskView(db.prepare('SELECT * FROM tasks WHERE id = ?').get(row.id), me)
     if (b.lng == null || b.lat == null) {
-      db.prepare('UPDATE tasks SET lng = NULL, lat = NULL, geo_source = NULL, updated_at = ? WHERE id = ?').run(nowIso(), row.id)
+      // 标记 failed，避免下次地图加载又把残留的 address 自动解析回来
+      db.prepare("UPDATE tasks SET lng = NULL, lat = NULL, geo_source = 'failed', updated_at = ? WHERE id = ?").run(nowIso(), row.id)
       return { ok: true, data: reload() }
     }
     const picked = parsePoint(b.lng, b.lat)
@@ -218,23 +305,34 @@ export async function taskRoutes(app: FastifyInstance) {
     return { ok: true, data: taskView(row, me) }
   })
 
-  /** 抢单：先到先得，不能抢自己的，抢到即进入进行中 */
+  /** 抢单/加入：人数没满都能加入；人满即进入进行中，赏金按份锁定 */
   app.post('/api/tasks/:id/claim', async (req, reply) => {
     const me = currentUser(req)
     if (!me) return fail(reply, 401, 'UNAUTHORIZED', '请先登录')
-    const task = db.prepare('SELECT * FROM tasks WHERE id = ?').get((req.params as any).id) as any
-    if (!task) return fail(reply, 404, 'NOT_FOUND', '不存在')
-    if ((task.kind ?? 'task') !== 'task') return fail(reply, 409, 'NOT_A_TASK', '这不是任务')
-    if (task.publisher_id === me.id) return fail(reply, 403, 'SELF_CLAIM', '不能抢自己发布的任务')
-    if (task.status !== 'open') return fail(reply, 409, 'ALREADY_TAKEN', '已经被别人抢走了')
+    const taskId = (req.params as any).id
+    try {
+      const joined = joinTask(taskId, me.id)
+      taskEvent(taskId, me.id, 'claimed', joined)
+      return { ok: true, data: taskView(db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId), me) }
+    } catch (e) {
+      if (e instanceof WorkError) return fail(reply, e.status, e.code, e.message)
+      throw e
+    }
+  })
 
-    const upd = db.prepare(
-      `UPDATE tasks SET status = 'in_progress', accepted_by = ?, accepted_at = ?, updated_at = ?
-        WHERE id = ? AND status = 'open' AND accepted_by IS NULL`,
-    ).run(me.id, nowIso(), nowIso(), task.id)
-    if (Number(upd.changes) === 0) return fail(reply, 409, 'ALREADY_TAKEN', '手慢了，已经被抢走')
-    taskEvent(task.id, me.id, 'claimed')
-    return { ok: true, data: taskView(db.prepare('SELECT * FROM tasks WHERE id = ?').get(task.id), me) }
+  /** 发布者把还没提交的人移出，避免一个人卡住整个任务 */
+  app.delete('/api/tasks/:id/workers/:userId', async (req, reply) => {
+    const me = currentUser(req)
+    if (!me) return fail(reply, 401, 'UNAUTHORIZED', '请先登录')
+    const { id, userId } = req.params as any
+    try {
+      removeWorker(id, me.id, userId)
+      taskEvent(id, me.id, 'worker_removed', { userId })
+      return { ok: true, data: taskView(db.prepare('SELECT * FROM tasks WHERE id = ?').get(id), me) }
+    } catch (e) {
+      if (e instanceof WorkError) return fail(reply, e.status, e.code, e.message)
+      throw e
+    }
   })
 
   app.post('/api/tasks/:id/submit', async (req, reply) => {
@@ -242,8 +340,18 @@ export async function taskRoutes(app: FastifyInstance) {
     if (!me) return fail(reply, 401, 'UNAUTHORIZED', '请先登录')
     const task = db.prepare('SELECT * FROM tasks WHERE id = ?').get((req.params as any).id) as any
     if (!task) return fail(reply, 404, 'NOT_FOUND', '不存在')
-    if (task.accepted_by !== me.id) return fail(reply, 403, 'FORBIDDEN', '只有接单人能提交')
     if (!['in_progress', 'submitted'].includes(task.status)) return fail(reply, 409, 'TASK_NOT_SUBMITTABLE', '当前状态不能提交')
+
+    // 已提交且还没被驳回：重复点提交直接返回“已提交”，不重复落库
+    const mine = db.prepare('SELECT * FROM submissions WHERE task_id = ? AND user_id = ? ORDER BY seq DESC LIMIT 1').get(task.id, me.id) as any
+    const myWorker = workersOf(task).find((w) => w.user_id === me.id)
+    const rejectedAfter = mine
+      ? !!db.prepare("SELECT 1 FROM task_events WHERE task_id = ? AND kind = 'rejected' AND created_at > ? LIMIT 1").get(task.id, mine.created_at)
+      : false
+    if (myWorker?.submitted_at && !rejectedAfter) {
+      const row = db.prepare('SELECT * FROM tasks WHERE id = ?').get(task.id) as any
+      return { ok: true, data: { ...taskView(row, me), already: true }, speak: '已经提交过了，等发布者验收。' }
+    }
 
     const b = (req.body ?? {}) as any
     const note = String(b.note ?? '').trim()
@@ -253,12 +361,14 @@ export async function taskRoutes(app: FastifyInstance) {
 
     const seq = ((db.prepare('SELECT COUNT(*) AS n FROM submissions WHERE task_id = ?').get(task.id) as any).n ?? 0) + 1
     const hashes = photos.map((p) => (db.prepare('SELECT sha256 FROM uploads WHERE url = ?').get(p) as any)?.sha256 ?? '')
-    db.prepare(
-      `INSERT INTO submissions (id, task_id, user_id, note, photos_json, photo_hash, seq, created_at) VALUES (?,?,?,?,?,?,?,?)`,
-    ).run(uid('sub'), task.id, me.id, note, JSON.stringify(photos), hashes.join(','), seq, nowIso())
-    db.prepare(`UPDATE tasks SET status = 'submitted', submitted_at = ?, updated_at = ? WHERE id = ?`).run(nowIso(), nowIso(), task.id)
-    taskEvent(task.id, me.id, 'submitted', { seq, photos: photos.length })
-    return { ok: true, data: taskView(db.prepare('SELECT * FROM tasks WHERE id = ?').get(task.id), me) }
+    try {
+      const result = submitWork(task.id, me.id, { note, photos, hashes: hashes.join(',') })
+      taskEvent(task.id, me.id, 'submitted', { seq: result.seq, photos: photos.length })
+      return { ok: true, data: taskView(db.prepare('SELECT * FROM tasks WHERE id = ?').get(task.id), me) }
+    } catch (e) {
+      if (e instanceof WorkError) return fail(reply, e.status, e.code, e.message)
+      throw e
+    }
   })
 
   /** 见证通过 = 生成付款单（收款方是接单人的收款应用） */
@@ -272,6 +382,9 @@ export async function taskRoutes(app: FastifyInstance) {
 
     const decision = String((req.body ?? {}).decision ?? '')
     if (decision === 'reject') {
+      if ((task.reject_count ?? 0) >= config.rules.maxRejects) {
+        return fail(reply, 409, 'REJECT_LIMIT', `已驳回 ${config.rules.maxRejects} 次，不能再驳回；请与对方沟通或见证通过`)
+      }
       const reason = String((req.body ?? {}).reason ?? '').trim()
       if (reason.length < 4) return fail(reply, 422, 'INVALID_INPUT', '驳回需要填写理由')
       if (!rejectTask(task.id, me.id, reason)) return fail(reply, 409, 'TASK_NOT_SUBMITTED', '当前没有待见证的成果')
@@ -279,13 +392,29 @@ export async function taskRoutes(app: FastifyInstance) {
     }
     if (decision !== 'pass') return fail(reply, 422, 'INVALID_INPUT', 'decision 必须是 pass 或 reject')
 
-    const paymentId = acceptTask(task.id, me.id)
-    if (!paymentId) return fail(reply, 409, 'TASK_NOT_SUBMITTED', '没有有效的待验收成果')
-    let checkoutUrl: string | null = null
-    let paymentError: string | null = null
-    try { checkoutUrl = (await taskCheckout(paymentId)).checkoutUrl }
-    catch (e: any) { paymentError = e?.code ?? 'RICE_UPSTREAM_ERROR' }
-    return { ok: true, data: { ...taskView(db.prepare('SELECT * FROM tasks WHERE id = ?').get(task.id), me), checkoutUrl, paymentError } }
+    const accepted = acceptTaskMulti(task.id, me.id)
+    if (!accepted) return fail(reply, 409, 'TASK_NOT_SUBMITTED', '没有有效的待验收成果')
+    // 多人任务：每人一笔待付款，各用自己的收款应用；缺凭证的人单独报错，不拖累其他人
+    const checkouts: any[] = []
+    for (const pid of accepted.paymentIds) {
+      const pay = db.prepare('SELECT * FROM payments WHERE id = ?').get(pid) as any
+      const payee = db.prepare('SELECT handle, nickname FROM users WHERE id = ?').get(pay.payee_user_id) as any
+      try {
+        const c = await taskCheckout(pid)
+        checkouts.push({ paymentId: pid, handle: payee?.handle ?? '', nickname: payee?.nickname ?? '', amount: pay.amount, checkoutUrl: c.checkoutUrl })
+      } catch (e: any) {
+        checkouts.push({ paymentId: pid, handle: payee?.handle ?? '', nickname: payee?.nickname ?? '', amount: pay.amount, error: e?.code ?? 'RICE_UPSTREAM_ERROR' })
+      }
+    }
+    return {
+      ok: true,
+      data: {
+        ...taskView(db.prepare('SELECT * FROM tasks WHERE id = ?').get(task.id), me),
+        checkoutUrl: checkouts.find((c) => c.checkoutUrl)?.checkoutUrl ?? null,
+        paymentError: checkouts.every((c) => !c.checkoutUrl) ? (checkouts[0]?.error ?? null) : null,
+        checkouts,
+      },
+    }
   })
 
   /** 商品：直接用稻米买，钱进提供者的钱包 */
@@ -301,15 +430,18 @@ export async function taskRoutes(app: FastifyInstance) {
     if (task.stock != null && (task.sold_count ?? 0) >= task.stock) return fail(reply, 409, 'SOLD_OUT', '已售罄')
 
     const provider = db.prepare('SELECT * FROM users WHERE id = ?').get(task.publisher_id) as any
-    if (!config.rice.mock && !provider?.payee_credential) {
-      return fail(reply, 422, 'PAYEE_NOT_BOUND', '提供者还没有绑定收款应用')
+    if (!config.rice.mock && (!provider?.payee_credential || !provider?.payee_wallet_id || !provider?.payee_point_id)) {
+      return fail(reply, 422, 'PAYEE_NOT_BOUND', '提供者还没有绑定完整的收款应用（应用凭证 / 钱包 ID / 积分 ID）')
     }
 
-    const orderId = uid('ord')
-    db.prepare(
-      `INSERT INTO orders (id, goods_id, seller_id, buyer_id, amount, status, created_at)
-       VALUES (?,?,?,?,?, 'pending', ?)`,
-    ).run(orderId, task.id, task.publisher_id, me.id, task.reward_grains, nowIso())
+    let orderId: string
+    try {
+      orderId = reserveGoodsOrder(task.id, me.id)
+    } catch (e: any) {
+      const code = e instanceof RiceError ? e.code : 'RICE_UPSTREAM_ERROR'
+      const status = e instanceof RiceError ? e.status : 502
+      return fail(reply, status, code, code === 'SOLD_OUT' ? '已售罄' : code === 'NOT_AVAILABLE' ? '已下架' : '暂时不能下单')
+    }
 
     try {
       const pay = await startPayment({
@@ -321,7 +453,7 @@ export async function taskRoutes(app: FastifyInstance) {
       return { ok: true, data: { checkoutUrl: pay.checkoutUrl, amount: pay.amount, orderId } }
     } catch (e: any) {
       db.prepare(`UPDATE orders SET status = 'failed' WHERE id = ?`).run(orderId)
-      return fail(reply, 502, e?.code ?? 'RICE_UPSTREAM_ERROR', humanRiceError(e?.code) ?? '支付通道暂时不可用')
+      return fail(reply, e?.status === 422 ? 422 : 502, e?.code ?? 'RICE_UPSTREAM_ERROR', humanRiceError(e?.code) ?? '支付通道暂时不可用')
     }
   })
 
@@ -351,8 +483,13 @@ export async function taskRoutes(app: FastifyInstance) {
     if (!task) return fail(reply, 404, 'NOT_FOUND', '不存在')
     if (task.publisher_id !== me.id) return fail(reply, 403, 'FORBIDDEN', '只有发布者需要付款')
     if (task.status !== 'awaiting_payment' || !task.payment_id) return fail(reply, 409, 'NOT_PAYABLE', '当前状态不需要付款')
-    const pay = db.prepare('SELECT * FROM payments WHERE id = ?').get(task.payment_id) as any
-    if (!pay || pay.status === 'paid') return fail(reply, 409, 'ALREADY_PAID', '这笔已经付过了')
+    // 多人任务：指定付给谁，不传就付第一笔（兼容旧前端）
+    const wanted = String(((req.body ?? {}) as any)?.paymentId ?? task.payment_id)
+    const pay = db.prepare('SELECT * FROM payments WHERE id = ? AND kind = ?').get(wanted, 'task') as any
+    if (!pay || pay.user_id !== me.id) return fail(reply, 404, 'NOT_FOUND', '付款单不存在')
+    const payload = JSON.parse(pay.payload_json || '{}')
+    if ((payload.taskId ?? task.id) !== task.id) return fail(reply, 404, 'NOT_FOUND', '付款单不属于这个任务')
+    if (pay.status === 'paid') return fail(reply, 409, 'ALREADY_PAID', '这笔已经付过了')
     try {
       const checkout = await taskCheckout(pay.id)
       return { ok: true, data: checkout }
@@ -366,13 +503,37 @@ export async function taskRoutes(app: FastifyInstance) {
     }
   })
 
+  /** 接单人放弃：回到待匹配，避免任务永远卡在进行中 */
+  app.post('/api/tasks/:id/abandon', async (req, reply) => {
+    const me = currentUser(req)
+    if (!me) return fail(reply, 401, 'UNAUTHORIZED', '请先登录')
+    const taskId = (req.params as any).id
+    try {
+      leaveTask(taskId, me.id)
+      taskEvent(taskId, me.id, 'abandoned')
+      return { ok: true, data: taskView(db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId), me) }
+    } catch (e) {
+      if (e instanceof WorkError) return fail(reply, e.status, e.code, e.message)
+      throw e
+    }
+  })
+
   app.post('/api/tasks/:id/cancel', async (req, reply) => {
     const me = currentUser(req)
     if (!me) return fail(reply, 401, 'UNAUTHORIZED', '请先登录')
     const task = db.prepare('SELECT * FROM tasks WHERE id = ?').get((req.params as any).id) as any
     if (!task) return fail(reply, 404, 'NOT_FOUND', '不存在')
     if (task.publisher_id !== me.id) return fail(reply, 403, 'FORBIDDEN', '只有发布者可以取消')
-    if (task.status !== 'open') return fail(reply, 409, 'TASK_NOT_CANCELLABLE', '只有待匹配状态可以取消')
+    const isGoods = (task.kind ?? 'task') === 'goods'
+    if (task.status !== 'open' && !(!isGoods && task.status === 'in_progress')) {
+      return fail(reply, 409, 'TASK_NOT_CANCELLABLE', '只有待匹配或进行中（未提交）可以取消')
+    }
+    if (isGoods) {
+      db.prepare(`UPDATE orders SET status='expired' WHERE goods_id=? AND status='pending' AND created_at < ?`)
+        .run(task.id, iso(Date.now() - config.rice.orderTtlMs))
+      const pending = (db.prepare(`SELECT COUNT(*) AS n FROM orders WHERE goods_id=? AND status='pending'`).get(task.id) as any).n ?? 0
+      if (pending > 0) return fail(reply, 409, 'HAS_PENDING_ORDERS', '还有未完成的订单，等支付完成或超时后再下架')
+    }
     db.prepare(`UPDATE tasks SET status = 'cancelled', updated_at = ? WHERE id = ?`).run(nowIso(), task.id)
     taskEvent(task.id, me.id, 'cancelled')
     return { ok: true, data: taskView(db.prepare('SELECT * FROM tasks WHERE id = ?').get(task.id), me) }

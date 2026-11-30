@@ -18,6 +18,8 @@ CREATE TABLE IF NOT EXISTS users (
   handle TEXT,
   nickname TEXT,
   bio TEXT,
+  avatar_url TEXT,
+  skills_text TEXT,
   skills_json TEXT NOT NULL DEFAULT '[]',
   slots_json TEXT NOT NULL DEFAULT '[]',
   area TEXT,
@@ -66,6 +68,8 @@ CREATE TABLE IF NOT EXISTS tasks (
   stock INTEGER,
   sold_count INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'open',
+  slots INTEGER NOT NULL DEFAULT 1,
+  photos_json TEXT NOT NULL DEFAULT '[]',
   payment_id TEXT,
   reject_count INTEGER NOT NULL DEFAULT 0,
   accepted_by TEXT,
@@ -80,15 +84,6 @@ CREATE INDEX IF NOT EXISTS ix_tasks_status ON tasks(status, created_at DESC);
 CREATE INDEX IF NOT EXISTS ix_tasks_publisher ON tasks(publisher_id);
 CREATE INDEX IF NOT EXISTS ix_tasks_worker ON tasks(accepted_by);
 
-CREATE TABLE IF NOT EXISTS applications (
-  id TEXT PRIMARY KEY,
-  task_id TEXT NOT NULL REFERENCES tasks(id),
-  applicant_id TEXT NOT NULL REFERENCES users(id),
-  message TEXT,
-  status TEXT NOT NULL DEFAULT 'pending',
-  created_at TEXT NOT NULL
-);
-CREATE UNIQUE INDEX IF NOT EXISTS ux_app_task_user ON applications(task_id, applicant_id);
 
 CREATE TABLE IF NOT EXISTS submissions (
   id TEXT PRIMARY KEY,
@@ -102,71 +97,22 @@ CREATE TABLE IF NOT EXISTS submissions (
 );
 CREATE INDEX IF NOT EXISTS ix_submissions_task ON submissions(task_id, seq);
 
-CREATE TABLE IF NOT EXISTS escrows (
-  id TEXT PRIMARY KEY,
-  task_id TEXT NOT NULL UNIQUE REFERENCES tasks(id),
-  payer_id TEXT NOT NULL,
-  amount TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'held',
-  created_at TEXT NOT NULL,
-  closed_at TEXT
-);
-
-CREATE TABLE IF NOT EXISTS rights (
-  id TEXT PRIMARY KEY,
-  provider_id TEXT NOT NULL REFERENCES users(id),
-  title TEXT NOT NULL,
-  type TEXT NOT NULL DEFAULT 'other',
-  price_grains TEXT NOT NULL,
-  valid_until TEXT,
-  usage_note TEXT,
-  location TEXT,
-  status TEXT NOT NULL DEFAULT 'available',
-  created_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS redemptions (
-  id TEXT PRIMARY KEY,
-  right_id TEXT NOT NULL REFERENCES rights(id),
+-- 多人任务：每个参与者一行，share 在人数满时锁定（平均分配，余数给先接的人）
+CREATE TABLE IF NOT EXISTS task_workers (
+  task_id TEXT NOT NULL REFERENCES tasks(id),
   user_id TEXT NOT NULL REFERENCES users(id),
-  pay_grains TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'paid',
-  code TEXT NOT NULL UNIQUE,
-  created_at TEXT NOT NULL,
-  expires_at TEXT NOT NULL,
-  redeemed_at TEXT,
-  redeemed_by TEXT,
-  reject_reason TEXT
+  share TEXT,
+  joined_at TEXT NOT NULL,
+  submitted_at TEXT,
+  accepted_at TEXT,
+  PRIMARY KEY (task_id, user_id)
 );
-CREATE INDEX IF NOT EXISTS ix_redemptions_user ON redemptions(user_id);
-CREATE INDEX IF NOT EXISTS ix_redemptions_status ON redemptions(status, expires_at);
+CREATE INDEX IF NOT EXISTS ix_task_workers_user ON task_workers(user_id);
 
-CREATE TABLE IF NOT EXISTS rice_entries (
-  id TEXT PRIMARY KEY,
-  user_id TEXT NOT NULL REFERENCES users(id),
-  kind TEXT NOT NULL,
-  available_delta TEXT NOT NULL DEFAULT '0',
-  frozen_delta TEXT NOT NULL DEFAULT '0',
-  ref_type TEXT,
-  ref_id TEXT,
-  idem_key TEXT NOT NULL UNIQUE,
-  memo TEXT,
-  created_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS ix_rice_user ON rice_entries(user_id, created_at DESC);
 
-CREATE TABLE IF NOT EXISTS payment_attempts (
-  id TEXT PRIMARY KEY,
-  user_id TEXT NOT NULL,
-  amount TEXT NOT NULL,
-  external_order_id TEXT NOT NULL UNIQUE,
-  rice_payment_id TEXT UNIQUE,
-  rice_transaction_id TEXT UNIQUE,
-  status TEXT NOT NULL DEFAULT 'pending',
-  expires_at TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  credited_at TEXT
-);
+
+
+
 
 CREATE TABLE IF NOT EXISTS orders (
   id TEXT PRIMARY KEY,
@@ -230,39 +176,8 @@ CREATE TABLE IF NOT EXISTS mock_payments (
   created_at TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS seed_grants (
-  id TEXT PRIMARY KEY,
-  user_id TEXT NOT NULL,
-  amount TEXT NOT NULL,
-  operator_id TEXT NOT NULL,
-  idem_key TEXT NOT NULL UNIQUE,
-  created_at TEXT NOT NULL
-);
 
-CREATE TABLE IF NOT EXISTS disputes (
-  id TEXT PRIMARY KEY,
-  task_id TEXT NOT NULL UNIQUE REFERENCES tasks(id),
-  opener_id TEXT NOT NULL,
-  reason TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'open',
-  ruling TEXT,
-  ruled_by TEXT,
-  ruled_at TEXT,
-  created_at TEXT NOT NULL
-);
 
-CREATE TABLE IF NOT EXISTS notifications (
-  id TEXT PRIMARY KEY,
-  user_id TEXT NOT NULL,
-  kind TEXT NOT NULL,
-  title TEXT NOT NULL,
-  body TEXT,
-  ref_type TEXT,
-  ref_id TEXT,
-  read_at TEXT,
-  created_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS ix_notif_user ON notifications(user_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS records (
   id TEXT PRIMARY KEY,
@@ -293,6 +208,7 @@ CREATE TABLE IF NOT EXISTS activities (
   start_at TEXT NOT NULL,
   end_at TEXT,
   location TEXT NOT NULL,
+  photos_json TEXT NOT NULL DEFAULT '[]',
   created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS activity_registrations (
@@ -306,13 +222,6 @@ CREATE TABLE IF NOT EXISTS activity_registrations (
 );
 CREATE INDEX IF NOT EXISTS ix_activity_registrations_activity ON activity_registrations(activity_id);
 
-CREATE TABLE IF NOT EXISTS record_witness (
-  id TEXT PRIMARY KEY,
-  record_id TEXT NOT NULL REFERENCES records(id),
-  user_id TEXT NOT NULL REFERENCES users(id),
-  created_at TEXT NOT NULL
-);
-CREATE UNIQUE INDEX IF NOT EXISTS ux_witness ON record_witness(record_id, user_id);
 
 CREATE TABLE IF NOT EXISTS uploads (
   id TEXT PRIMARY KEY,
@@ -346,10 +255,15 @@ CREATE TABLE IF NOT EXISTS share_events (
 
 // 轻量迁移：老库补列（SQLite 不支持 ADD COLUMN IF NOT EXISTS）
 for (const ddl of [
+  'ALTER TABLE users ADD COLUMN avatar_url TEXT',
+  'ALTER TABLE users ADD COLUMN skills_text TEXT',
   'ALTER TABLE tasks ADD COLUMN cover_url TEXT',
   'ALTER TABLE tasks ADD COLUMN lng REAL',
   'ALTER TABLE tasks ADD COLUMN lat REAL',
   'ALTER TABLE tasks ADD COLUMN geo_source TEXT',
+  'ALTER TABLE tasks ADD COLUMN slots INTEGER NOT NULL DEFAULT 1',
+  'ALTER TABLE tasks ADD COLUMN photos_json TEXT NOT NULL DEFAULT \'[]\'',
+  'ALTER TABLE activities ADD COLUMN photos_json TEXT NOT NULL DEFAULT \'[]\'',
   'ALTER TABLE activities ADD COLUMN end_at TEXT',
   'ALTER TABLE activities ADD COLUMN lng REAL',
   'ALTER TABLE activities ADD COLUMN lat REAL',

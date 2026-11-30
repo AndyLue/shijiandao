@@ -4,53 +4,73 @@ import { api, type Task } from '../lib/api.ts'
 import { publishRef, savePending } from '../lib/publish.ts'
 import { useAuth } from '../lib/auth.tsx'
 import { LocationPicker } from '../components/AmapMap.tsx'
+import { ActivityCreateForm } from './Activity.tsx'
 import { uploadImage } from '../lib/upload.ts'
 import { shortArea } from '../lib/amap.ts'
 
-const CATEGORIES = ['住宿', '餐饮', '手艺', '物品', '其他']
+const PUB_TYPES = ['住宿', '美食', '活动', '任务', '物品'] as const
+type PubType = typeof PUB_TYPES[number]
 type Kind = 'task' | 'goods'
+const asPubType = (v: string | null): PubType | null =>
+  v && (PUB_TYPES as readonly string[]).includes(v) ? (v as PubType) : null
 
 export default function CreateTask() {
   const { user, loading } = useAuth()
   const [params] = useSearchParams()
   const nav = useNavigate()
-  const [kind, setKind] = useState<Kind>(params.get('kind') === 'goods' ? 'goods' : 'task')
+  const [type, setType] = useState<PubType>(asPubType(params.get('type')) ?? (params.get('kind') === 'goods' ? '物品' : '任务'))
   const [form, setForm] = useState({
     title: '', description: '', skills: '', area: '', address: '', rewardGrains: '20',
-    category: '住宿', stock: '', coverUrl: '',
+    stock: '', slots: '1',
   })
   const [pos, setPos] = useState<{ lng: number; lat: number } | null>(null)
   const [showMap, setShowMap] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
-  const isGoods = kind === 'goods'
+  const isGoods = type === '住宿' || type === '美食' || type === '物品'
+  const kind: Kind = isGoods ? 'goods' : 'task'
 
-  async function pickCover(file: File | undefined) {
-    if (!file) return
+  const [photos, setPhotos] = useState<string[]>([])
+  const [uploading, setUploading] = useState(false)
+
+  async function pickPhotos(files: FileList | null) {
+    if (!files?.length) return
+    const room = 9 - photos.length
+    if (room <= 0) return
+    setUploading(true)
+    setError('')
     try {
-      const up = await uploadImage(file)
-      setForm((f) => ({ ...f, coverUrl: up.url }))
-      setError('')
-    } catch (e: any) {
-      setError(e.message)
-    }
+      const added: string[] = []
+      for (const f of Array.from(files).slice(0, room)) {
+        try {
+          const up = await uploadImage(f)
+          added.push(up.url)
+        } catch (e: any) {
+          setError(e.message)
+        }
+      }
+      if (added.length) setPhotos((old) => [...old, ...added].slice(0, 9))
+    } finally { setUploading(false); if (fileRef.current) fileRef.current.value = '' }
   }
 
   async function publish() {
     if (!form.title.trim()) { setError('先给这件事起个名字'); return }
     if (!pos) { setError('请先在地图上选择地点，发布后才能出现在推荐地图'); setShowMap(true); return }
     const reward = Number(form.rewardGrains)
-    if (!Number.isInteger(reward) || reward < 0) { setError('稻米数量要填 0 或正整数'); return }
+    if (!Number.isInteger(reward) || reward < 1) { setError('稻米数量要填正整数'); return }
     setBusy(true)
     setError('')
     try {
       const t = await api.post<Task>('/api/tasks', {
         ...form,
         kind,
+        category: isGoods ? type : null,
         lng: pos?.lng ?? null,
         lat: pos?.lat ?? null,
         rewardGrains: reward,
+        slots: kind === 'task' ? Math.min(8, Math.max(1, Number(form.slots) || 1)) : 1,
+        photos,
         skills: kind === 'task' ? form.skills.split(/[,，\s]+/).filter(Boolean).slice(0, 6) : [],
       })
       const refType = t.kind === 'goods' ? 'goods' : 'task'
@@ -77,7 +97,7 @@ export default function CreateTask() {
 
   if (loading) return <div className="sj-page"><div className="sj-empty-block">加载中…</div></div>
   if (!user) {
-    const next = `/tasks/new${kind === 'goods' ? '?kind=goods' : ''}`
+    const next = `/tasks/new?type=${encodeURIComponent(type)}`
     return <Navigate to={`/login?next=${encodeURIComponent(next)}`} replace />
   }
 
@@ -87,30 +107,48 @@ export default function CreateTask() {
       <header className="sj-page-head">
         <div>
           <div className="sj-kicker">发布 / CREATE</div>
-          <h1>{isGoods ? '上架好物' : '发布任务'}</h1>
+          <h1>{type === '活动' ? '发布活动' : isGoods ? `上架${type}` : '发布任务'}</h1>
           <p className="sj-page-sub">
-            {isGoods ? '把手里好的东西，交给会用它的人。' : '让一个想法，变成大家一起完成的事。'}
+            {type === '活动' ? '一起见面，一起实践。' : isGoods ? '把手里好的东西，交给会用它的人。' : '让一个想法，变成大家一起完成的事。'}
           </p>
         </div>
       </header>
 
-      <section className="sj-publish sj-create-card">
+      <section className="sj-publish sj-create-card" style={{ marginBottom: 12 }}>
         <div className="sj-form">
           <div className="sj-field">
             <span>发布类型</span>
             <div className="sj-choice">
-              <button type="button" className={kind === 'task' ? 'on' : ''} onClick={() => setKind('task')}>找人</button>
-              <button type="button" className={kind === 'goods' ? 'on' : ''} onClick={() => setKind('goods')}>好物</button>
-              <button type="button" onClick={() => nav('/activities/new')}>活动</button>
+              {PUB_TYPES.map((t) => (
+                <button type="button" key={t} className={type === t ? 'on' : ''}
+                  onClick={() => { setType(t); nav(`/tasks/new?type=${encodeURIComponent(t)}`, { replace: true }) }}>{t}</button>
+              ))}
             </div>
           </div>
 
+        </div>
+      </section>
+
+      {type === '活动' ? <ActivityCreateForm /> : (
+      <section className="sj-publish sj-create-card">
+        <div className="sj-form">
           <div className="sj-publish-grid">
-            <button type="button" className="sj-cover-pick" onClick={() => fileRef.current?.click()}>
-              {form.coverUrl ? <img src={form.coverUrl} alt="" /> : <span>＋ 加一张封面<br />4:3，可选</span>}
-            </button>
-            <input ref={fileRef} type="file" accept="image/*" hidden
-              onChange={(e) => void pickCover(e.target.files?.[0] ?? undefined)} />
+            <div className="sj-photo-grid">
+              {photos.map((p, i) => (
+                <div key={p} className="sj-photo-thumb">
+                  <img src={p} alt="" />
+                  {i === 0 && <em>封面</em>}
+                  <button type="button" aria-label="移除照片" onClick={() => setPhotos((old) => old.filter((x) => x !== p))}>×</button>
+                </div>
+              ))}
+              {photos.length < 9 && (
+                <button type="button" className="sj-photo-add" disabled={uploading} onClick={() => fileRef.current?.click()}>
+                  {uploading ? '上传中…' : <>＋ 照片<br />最多 9 张</>}
+                </button>
+              )}
+              <input ref={fileRef} type="file" accept="image/*" multiple hidden
+                onChange={(e) => void pickPhotos(e.target.files)} />
+            </div>
             <div className="sj-form">
               <label className="sj-field">
                 <span>{isGoods ? '商品名称' : '任务名称'}</span>
@@ -169,28 +207,24 @@ export default function CreateTask() {
 
           <div className="sj-row2">
             {isGoods ? (
-              <div className="sj-field">
-                <span>品类</span>
-                <div className="sj-choice">
-                  {CATEGORIES.map((c) => (
-                    <button type="button" key={c} className={form.category === c ? 'on' : ''}
-                      onClick={() => setForm({ ...form, category: c })}>{c}</button>
-                  ))}
-                </div>
-              </div>
-            ) : (
-              <label className="sj-field">
-                <span>技能</span>
-                <input value={form.skills} onChange={(e) => setForm({ ...form, skills: e.target.value })}
-                  placeholder="摄影, 向导" />
-              </label>
-            )}
-            {isGoods && (
               <label className="sj-field">
                 <span>库存（空=不限）</span>
                 <input inputMode="numeric" value={form.stock}
                   onChange={(e) => setForm({ ...form, stock: e.target.value })} placeholder="不限" />
               </label>
+            ) : (
+              <>
+                <label className="sj-field">
+                  <span>技能</span>
+                  <input value={form.skills} onChange={(e) => setForm({ ...form, skills: e.target.value })}
+                    placeholder="摄影, 向导" />
+                </label>
+                <label className="sj-field">
+                  <span>需要几个人（赏金平均分）</span>
+                  <input inputMode="numeric" value={form.slots}
+                    onChange={(e) => setForm({ ...form, slots: e.target.value.replace(/\D/g, '').slice(0, 1) })} placeholder="1" />
+                </label>
+              </>
             )}
           </div>
 
@@ -198,13 +232,14 @@ export default function CreateTask() {
 
           <div className="sj-page-actions">
             <button type="button" className="sj-btn" disabled={busy || !form.title.trim()} onClick={() => void publish()}>
-              {busy ? '发布中…' : isGoods ? '上架好物' : '发布任务'}
+              {busy ? '发布中…' : isGoods ? `上架${type}` : '发布任务'}
             </button>
             <button type="button" className="sj-btn ghost" onClick={() => nav('/tasks')}>取消</button>
           </div>
           <p className="sj-hint">发布后会通过 xjdao 接口自动发到广场；需要发帖权限时会先带你授权一次，回来自动补发。</p>
         </div>
       </section>
+      )}
     </div>
   )
 }

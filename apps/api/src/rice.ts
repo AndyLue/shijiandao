@@ -86,7 +86,7 @@ export function verifyPayment(p: RicePayment, attempt: any): { ok: boolean; reas
   if (p.external_order_id !== attempt.external_order_id) return { ok: false, reason: 'external_order_id_mismatch' }
   if (config.rice.pointId && p.point_id !== config.rice.pointId) return { ok: false, reason: 'point_id_mismatch' }
   if (p.amount !== attempt.amount) return { ok: false, reason: 'amount_mismatch' }
-  if (config.rice.payeeAccountId && p.payee_account_id !== config.rice.payeeAccountId) {
+  if (config.rice.payeeAccountId && p.payee_account_id && p.payee_account_id !== config.rice.payeeAccountId) {
     return { ok: false, reason: 'payee_mismatch' }
   }
   if (p.status !== 'succeeded' || !p.transaction_id) return { ok: false, reason: 'not_succeeded' }

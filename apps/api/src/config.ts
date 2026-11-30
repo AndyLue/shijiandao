@@ -85,11 +85,10 @@ export const config = {
   agentKey: str(env.AGENT_KEY, ''),
 
   rules: {
-    witnessWindowMs: 48 * 3600 * 1000,   // 发布者见证窗口
-    redemptionWindowMs: 7 * 24 * 3600 * 1000, // 权益核销窗口
+    redemptionWindowMs: 7 * 24 * 3600 * 1000, // 权益核销窗口（预留）
     maxRejects: 2,
-    seedSingleLimit: 500,                 // 单次发放上限
-    seedDailyLimit: 2000,                 // 单账户每日上限
+    seedSingleLimit: 500,                 // 单次发放上限（预留）
+    seedDailyLimit: 2000,                 // 单账户每日上限（预留）
   },
 } as const
 

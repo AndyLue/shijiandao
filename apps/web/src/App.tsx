@@ -8,6 +8,9 @@ import { CreateActivity, ActivityDetail } from './pages/Activity.tsx'
 import Chain from './pages/Chain.tsx'
 import NewPractice from './pages/NewPractice.tsx'
 import Me from './pages/Me.tsx'
+import EditProfile from './pages/EditProfile.tsx'
+import ActivityRecord from './pages/ActivityRecord.tsx'
+import Pay from './pages/Pay.tsx'
 import Login from './pages/Login.tsx'
 import { useAuth } from './lib/auth.tsx'
 
@@ -88,7 +91,7 @@ function Layout() {
   const loc = useLocation()
   const [chatFullscreen, setChatFullscreen] = useState(false)
   const immersive = loc.pathname === '/chat' && chatFullscreen
-  const bare = loc.pathname === '/login' || loc.pathname === '/tasks/new' || loc.pathname === '/activities/new' || loc.pathname === '/chain/new'
+  const bare = loc.pathname === '/login' || loc.pathname === '/tasks/new' || loc.pathname === '/activities/new' || loc.pathname === '/chain/new' || loc.pathname === '/me/edit'
   return (
     <div className={`sj-shell${immersive ? ' chat-fullscreen' : ''}`}>
       {!immersive && <Top />}
@@ -124,8 +127,11 @@ export default function App() {
         <Route path="activities/:id" element={<AuthActivityDetail />} />
         <Route path="chain" element={<PersonalChain />} />
         <Route path="chain/new" element={<NewPractice />} />
+        <Route path="chain/record/:id" element={<ActivityRecord />} />
         <Route path="chat" element={<Chat />} />
         <Route path="me" element={<Me />} />
+        <Route path="me/edit" element={<EditProfile />} />
+        <Route path="pay/:handle" element={<Pay />} />
         <Route path="login" element={<Login />} />
         <Route path="onboarding" element={<OnboardingRedirect />} />
         <Route path="*" element={<div className="sj-page"><div className="sj-empty-block"><h1>走错了</h1><p><Link to="/chat">回 AI</Link></p></div></div>} />

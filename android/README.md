@@ -1,6 +1,6 @@
 # 时鉴 DAO Android 安装包
 
-包名：`net.xjdao.shijiandao`，版本 1.0.2（versionCode 3），minSdk 23 / targetSdk 33。
+包名：`net.xjdao.shijiandao`，版本 1.0.3（versionCode 4），minSdk 23 / targetSdk 33。
 
 ## 构建
 
@@ -10,11 +10,12 @@
 ./build.sh
 ```
 
-产物：`build/shijiandao-1.0.2.apk`，使用原签名并 zipalign。冷启动使用原型的初始帧和文字帧，约 5 秒后进入页面；可点「跳过/进入」，网络较慢时最多等待约 8 秒。
+产物：`build/shijiandao-1.0.3.apk`，使用原签名并 zipalign。冷启动使用原型的初始帧和文字帧，约 5 秒后进入页面；可点「跳过/进入」，网络较慢时最多等待约 8 秒。
 
 ## 说明
 
 - App 是一个全屏 WebView，加载 `https://117.72.30.72:8899/`；登录、任务、商品、实践链、支付都走正式接口。
+- 扫码需要用户授予相机权限；仅向时鉴正式站点开放视频采集，不授予麦克风，也不向乡建 DAO 等外部页面开放。拒绝权限时可从相册识别二维码；确认打开乡建 DAO 收款码时使用系统浏览器，可能需要重新登录。
 - 服务器是签给 IP 的自签证书，APK 通过 `res/raw/shijiandao_cert.crt` 做证书固定（network security config + SSL 指纹校验），不信任其他自签证书。
 - **服务器证书一旦更换，必须替换 `res/raw/shijiandao_cert.crt` 并重新构建**，否则 App 会提示“证书校验失败”。
 - `keystore.jks` / `keystore.pass` 是后续升级的签名凭据，不要提交、不要丢；换签名会导致覆盖安装失败。

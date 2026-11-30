@@ -1,0 +1,12 @@
+
+/* 链图：人与人，不再画事件 */
+.sj-network { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; border: 1px solid var(--sj-line-soft); border-radius: 22px; overflow: hidden; background: #17121f; }
+.sj-network-info { flex: 0 0 auto; padding: 14px 16px 10px; border-bottom: 1px solid var(--sj-line-soft); }
+.sj-network-info > div:first-child { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 5px 12px; align-items: baseline; }
+.sj-network-info b { font-size: 14px; color: var(--sj-text); }
+.sj-network-info span, .sj-network-hint { font-size: 11px; color: var(--sj-muted); }
+.sj-network-hint { margin-top: 6px; }
+.sj-chain-graph { flex: 1; min-height: 0; min-width: 0; width: 100%; background: radial-gradient(circle at 42% 38%, rgba(99,53,170,.22), transparent 62%); }
+.sj-chain-graph svg { display: block; }
+.sj-network-empty { flex: 1; display: grid; place-content: center; gap: 10px; padding: 24px; text-align: center; color: var(--sj-muted); border: 1px dashed var(--sj-line); border-radius: 22px; font-size: 13px; }
+.sj-network-empty a { color: var(--sj-highlight); }

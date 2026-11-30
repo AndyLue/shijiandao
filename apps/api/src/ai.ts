@@ -4,10 +4,9 @@ import { config } from './config.ts'
 import { currentUser } from './session.ts'
 
 /**
- * 智能体层：把「自然语言 → 时鉴卡草稿」与「推荐排序」交给 Hermes profile（默认为 shijian）。
- * 硬约束（与 SOUL.md 一致）：
- *   - 只产出草稿/排序，不写库；写库由用户在界面上确认后调用普通接口。
- *   - 不可用或超时就降级为规则匹配，主流程永不阻塞。
+ * 智能体层（草稿）：把「自然语言 → 时鉴卡草稿」与「推荐排序」交给 Hermes profile（默认为 shijian）。
+ * 本模块只产出草稿/排序，不写库；真正会写库的是 routes/chat.ts 的对话系统提示 + routes/agent.ts 的机器接口。
+ * 不可用或超时就降级为规则匹配，主流程永不阻塞。
  */
 
 const CARD_KEYS = ['nickname', 'bio', 'skills', 'slots', 'area', 'missing', 'reply']

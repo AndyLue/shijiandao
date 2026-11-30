@@ -7,7 +7,7 @@ import { Money, CTA } from '../components/Bits.tsx'
 export interface RecordItem {
   id: string; note: string; photos: string[]; media?: { url: string; mime: string | null }[]; place: string | null; tags: string[]
   hash: string; createdAt: string; isMine: boolean
-  refType: string | null; title: string | null; amount: string | null; role: string | null
+  refType: string | null; refId: string | null; title: string | null; amount: string | null; role: string | null
   counterparty: string | null; source: string
   author: { nickname: string; handle: string; area: string | null }
 }

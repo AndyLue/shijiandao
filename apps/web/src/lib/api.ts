@@ -37,11 +37,12 @@ export interface AppConfig {
   auth?: { provider: string; label: string; startPath: string; ready: boolean; frontendUrl: string; scope: string; redirectUri: string; missing: string[] }
   composeUrl: string; trustAvailable: boolean
   amap?: { enabled: boolean; key: string | null; securityCode: string | null }
-  rules: { witnessWindowMs: number; redemptionWindowMs: number; maxRejects: number; seedSingleLimit: number; seedDailyLimit: number }
+  rules: { redemptionWindowMs: number; maxRejects: number; seedSingleLimit: number; seedDailyLimit: number }
 }
 
 export interface User {
   id: string; handle: string | null; nickname: string; bio: string
+  avatarUrl: string | null; skillsText: string
   skills: string[]; slots: string[]; area: string
   trustScore: string | null; trustLevel: string | null; badge: string | null
   isAdmin: boolean; onboarded: boolean
@@ -57,30 +58,50 @@ export interface Task {
   stock: number | null
   soldCount: number
   remaining: number | null
-  status: 'open' | 'in_progress' | 'submitted' | 'awaiting_payment' | 'completed' | 'cancelled'
+  status: 'open' | 'in_progress' | 'submitted' | 'awaiting_payment' | 'completed' | 'cancelled' | 'sold_out'
   coverUrl?: string | null
+  photos?: string[]
   rejectCount: number; createdAt: string; submittedAt: string | null; finishedAt: string | null
   paymentId: string | null
-  publisher: { id: string; nickname: string; handle: string; area: string | null; payeeReady: boolean }
-  worker: null | { id: string; nickname: string; handle: string; area: string | null; payeeReady: boolean }
+  slots?: number
+  joined?: number
+  perShare?: string | null
+  workers?: { id?: string; handle: string; nickname: string; avatarUrl?: string | null; share: string | null; joinedAt: string; submitted: boolean; accepted: boolean }[]
+  payments?: { id: string; amount: string; status: string; workerId: string; handle: string; nickname: string }[]
+  publisher: { id: string; nickname: string; handle: string; area: string | null; avatarUrl?: string | null; payeeReady: boolean }
+  worker: null | { id: string; nickname: string; handle: string; area: string | null; avatarUrl?: string | null; payeeReady: boolean }
   canClaim: boolean
   canBuy: boolean
   isPublisher: boolean
   isWorker: boolean
   latestSubmission: null | { id: string; note: string; photos: string[]; hash: string; seq: number; createdAt: string }
+  mySubmission: null | { id: string; note: string; photos: string[]; hash: string; seq: number; createdAt: string }
+  canSubmit: boolean
   checkoutUrl?: string
   share?: { text: string; composeUrl: string; url: string }
+}
+
+export interface PlaceCandidate {
+  id: string
+  name: string
+  address: string | null
+  area: string | null
+  lng: number
+  lat: number
+  source: 'poi' | 'geocode'
 }
 
 export interface Activity {
   id: string; title: string; description: string; startAt: string; endAt: string | null; location: string; createdAt: string
   lng?: number | null; lat?: number | null; geoSource?: 'map' | 'text' | 'failed' | null
+  photos?: string[]
+  ended?: boolean
   organizer: { id: string; nickname: string }; isOrganizer: boolean
-  registration: null | { id: string; confirmedAt: string | null }
+  registration: null | { id: string; confirmedAt: string | null; recordId?: string | null }
 }
 
 export interface ActivityRegistration {
-  id: string; userId: string; handle: string | null; nickname: string; createdAt: string; confirmedAt: string | null
+  id: string; userId: string; handle: string | null; nickname: string; createdAt: string; confirmedAt: string | null; recordId?: string | null
 }
 
 export interface Order {

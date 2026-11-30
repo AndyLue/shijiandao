@@ -51,6 +51,63 @@ export async function geocodeAddress(text: string, city = '大理'): Promise<Geo
   return { ...p, level: g.level ?? null, formatted: g.formatted_address ?? null }
 }
 
+export type PlaceCandidate = {
+  id: string
+  name: string
+  address: string | null
+  area: string | null
+  lng: number
+  lat: number
+  source: 'poi' | 'geocode'
+}
+
+/**
+ * 给对话/发布用的地点搜索：优先高德 POI（能显示店名/地点名），
+ * 搜不到再退回地理编码。返回的每个候选都是可点选的具体坐标。
+ */
+export async function searchPlaces(text: string, city = '大理'): Promise<PlaceCandidate[]> {
+  const q = String(text ?? '').trim().slice(0, 80)
+  if (!amapReady() || q.length < 2) return []
+  const url = new URL('https://restapi.amap.com/v3/place/text')
+  url.searchParams.set('key', config.amap.webKey)
+  url.searchParams.set('keywords', q)
+  if (city) url.searchParams.set('city', city)
+  url.searchParams.set('citylimit', 'false')
+  url.searchParams.set('offset', '8')
+  url.searchParams.set('page', '1')
+  url.searchParams.set('extensions', 'base')
+  const json = await getJson(url)
+  const pois = json?.status === '1' && Array.isArray(json.pois) ? json.pois : []
+  const out: PlaceCandidate[] = []
+  const seen = new Set<string>()
+  for (const poi of pois) {
+    const location = String(poi?.location ?? '')
+    const [lng, lat] = location.split(',').map(Number)
+    const p = parsePoint(lng, lat)
+    if (!p) continue
+    const name = String(poi?.name ?? '').trim().slice(0, 60) || q
+    const address = typeof poi?.address === 'string' && poi.address.trim() ? poi.address.trim().slice(0, 100) : null
+    const area = [poi?.cityname, poi?.adname].filter((x: any) => typeof x === 'string' && x.trim()).join(' · ') || null
+    const key = `${p.lng},${p.lat},${name}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push({
+      id: String(poi?.id ?? `poi-${out.length}`),
+      name, address, area, lng: p.lng, lat: p.lat, source: 'poi',
+    })
+    if (out.length >= 6) break
+  }
+  if (out.length) {
+    // 大理产品优先：高德的 POI 搜索会跨城返回（比如搜酒店可能给昆明），
+    // 先把大理范围内的候选排前面；一个都没有时再用地理编码兜底。
+    const local = out.filter((p) => p.lng >= 99.5 && p.lng <= 101.5 && p.lat >= 24.5 && p.lat <= 26.5)
+    if (local.length) return local.slice(0, 6)
+  }
+  const g = await geocodeAddress(q, city)
+  if (g) return [{ id: 'geocode', name: q, address: g.formatted ?? null, area: null, lng: g.lng, lat: g.lat, source: 'geocode' }]
+  return out.slice(0, 6)
+}
+
 /** 坐标 → 文字地址（发布选点后回填地点） */
 export async function reverseGeocode(lng: number, lat: number): Promise<{ formatted: string | null; area: string | null } | null> {
   const p = parsePoint(lng, lat)

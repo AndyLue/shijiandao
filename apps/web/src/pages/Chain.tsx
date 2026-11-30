@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router-dom'
 import { api } from '../lib/api.ts'
 import { publishRef, savePending, takePending } from '../lib/publish.ts'
 import { uploadImage } from '../lib/upload.ts'
 import type { RecordItem } from './Home.tsx'
+const ChainNetwork = lazy(() => import('./ChainNetwork.tsx'))
 
 const dayKey = (iso: string) => {
   const d = new Date(iso)
@@ -68,6 +69,7 @@ function PracticeMedia({ record }: { record: RecordItem }) {
 export default function Chain() {
   const [items, setItems] = useState<RecordItem[]>([])
   const [loading, setLoading] = useState(true)
+  const [viewMode, setViewMode] = useState<'timeline' | 'network'>('timeline')
   const [selectedDay, setSelectedDay] = useState<string | null>(null)
   const [selectedRecord, setSelectedRecord] = useState<string | null>(null)
   const [error, setError] = useState('')
@@ -178,11 +180,17 @@ export default function Chain() {
             <div className="sj-kicker">实践链 / PRACTICE</div>
             <h1>时鉴，需要实践</h1>
           </div>
-          <Link className="sj-chain-add" to="/chain/new" aria-label="补实践" title="补实践">＋</Link>
+          <div className="sj-practice-header-actions">
+            <button type="button" className="sj-network-toggle" onClick={() => setViewMode(viewMode === 'timeline' ? 'network' : 'timeline')} aria-label={viewMode === 'timeline' ? '切换到链图' : '切换到时间轴'} aria-pressed={viewMode === 'network'}>
+              {viewMode === 'timeline' ? '链图' : '时间轴'}
+            </button>
+            <Link className="sj-chain-add" to="/chain/new" aria-label="补实践" title="补实践">＋</Link>
+          </div>
         </header>
         <section className="sj-practice-content">
           <input ref={patchRef} type="file" accept="image/*" multiple hidden onChange={pickPatch} />
 
+          {viewMode === 'network' ? <Suspense fallback={<div className="sj-network-empty">正在加载链图…</div>}><ChainNetwork /></Suspense> : <>
           {error && <p className="sj-error">{error}</p>}
 
           {loading && <div className="sj-empty-block">正在加载…</div>}
@@ -195,6 +203,9 @@ export default function Chain() {
               <PracticeMedia key={record.id} record={record} />
               <div className="sj-practice-tools">
                 <div className="sj-practice-tools-actions">
+                  {record.refType === 'activity' && record.refId && (
+                    <Link className="sj-mini link" to={`/chain/record/${record.id}`}>活动记录</Link>
+                  )}
                   {record.isMine && <button type="button" className="sj-mini" onClick={() => { patchTarget.current = record.id; patchRef.current?.click() }}>
                     {patched === record.id ? '已补充' : '补照片'}
                   </button>}
@@ -221,6 +232,7 @@ export default function Chain() {
           {!record && days.length > 0 && (
             <div className="sj-practice-none">这一天还没有记录。</div>
           )}
+          </>}
         </section>
       </div>
     </div>

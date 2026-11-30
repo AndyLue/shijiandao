@@ -237,20 +237,27 @@ test('reject event rollback and concurrent reject/pass preserve one decision', a
   assert.equal(events.length,1)
 })
 
-test('real-protocol response must prove recipient wallet and terminal create keeps its ID', async () => {
+test('real-protocol response keeps terminal ID, rejects wrong optional wallet, allows absent wallet', async () => {
   const { acceptTask, taskCheckout } = await load('routes/payments.ts')
   const previous = {fetch:globalThis.fetch, mock:config.rice.mock, point:config.rice.pointId}
   config.rice.mock = false
   config.rice.pointId = 'test-point'
   db.prepare(`UPDATE users SET payee_credential='test-credential', payee_wallet_id='test-wallet', payee_point_id='test-point' WHERE id='worker'`).run()
   try {
-    for (const [name,status,wallet] of [['no-wallet','pending',undefined],['wrong-wallet','pending','other-wallet'],['expired-create','expired','test-wallet'],['canceled-create','canceled','test-wallet']]) {
+    for (const [name,status,wallet] of [['wrong-wallet','pending','other-wallet'],['expired-create','expired','test-wallet'],['canceled-create','canceled','test-wallet']]) {
       fixture(name)
       const pid = acceptTask(name,'pub')
       globalThis.fetch = async (_url, opts) => new Response(JSON.stringify({data:{id:`rice-${name}`,external_order_id:pid,amount:'30',status,point_id:'test-point',payee_account_id:wallet,checkout_url:'https://xjdao.net/point-checkout/fake'}}),{status:200})
       await assert.rejects(taskCheckout(pid), e => ['MANUAL_REVIEW','PAYMENT_CLOSED'].includes(e.code))
       assert.equal(db.prepare('SELECT rice_payment_id FROM payments WHERE id=?').get(pid).rice_payment_id,`rice-${name}`)
     }
+    // payee_account_id 是可选响应字段：缺失时仍用收款人凭证和 point 核对，不能误判 MANUAL_REVIEW。
+    fixture('no-wallet')
+    const noWallet = acceptTask('no-wallet','pub')
+    globalThis.fetch = async (_url, opts) => new Response(JSON.stringify({data:{id:'rice-no-wallet',external_order_id:noWallet,amount:'30',status:'pending',point_id:'test-point',checkout_url:'https://xjdao.net/point-checkout/fake'}}),{status:200})
+    const checkout = await taskCheckout(noWallet)
+    assert.equal(checkout.checkoutUrl, 'https://xjdao.net/point-checkout/fake')
+    assert.equal(db.prepare('SELECT rice_payment_id FROM payments WHERE id=?').get(noWallet).rice_payment_id,'rice-no-wallet')
   } finally { globalThis.fetch=previous.fetch; config.rice.mock=previous.mock; config.rice.pointId=previous.point }
 })
 

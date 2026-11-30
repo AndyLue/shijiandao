@@ -6,18 +6,17 @@ import { MapView, type MapPoint } from '../components/AmapMap.tsx'
 
 export const STATUS_LABEL: Record<string, string> = {
   open: '待匹配', in_progress: '进行中', submitted: '已提交',
-  awaiting_payment: '待付款', completed: '已完成', cancelled: '已取消',
+  awaiting_payment: '待付款', completed: '已完成', cancelled: '已取消', sold_out: '售罄',
 }
-const CATEGORIES = ['住宿', '餐饮', '手艺', '物品', '其他']
-const TOPICS = ['住宿', '美食', '活动', '生态农场', '青年社区'] as const
+const TOPICS = ['住宿', '美食', '活动', '任务', '物品'] as const
 
 function TopicIcon({ topic }: { topic: typeof TOPICS[number] }) {
   const icons = {
     住宿: <><path d="M3 19V8m0 7h18v4M3 12h17v3M8 12V9h8a4 4 0 0 1 4 3" /><circle cx="6" cy="10" r="1" /></>,
     美食: <><path d="M5 3v6a3 3 0 0 0 6 0V3M8 3v18M16 3v9h4M20 3v18" /></>,
     活动: <><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M7 3v4m10-4v4M3 10h18M8 14h3m-3 3h6" /></>,
-    生态农场: <><path d="M5 20C4 10 10 5 20 4c1 10-4 16-15 16ZM5 20 16 9" /></>,
-    青年社区: <><circle cx="8" cy="8" r="3" /><circle cx="17" cy="9" r="2.5" /><path d="M2 20c0-4 2-6 6-6s6 2 6 6m1-6c4 0 7 2 7 6" /></>,
+    任务: <><rect x="4" y="4" width="16" height="16" rx="2" /><path d="M8 12l2.5 2.5L16 9" /></>,
+    物品: <><path d="M4 8l8-4 8 4v8l-8 4-8-4V8Z" /><path d="M4 8l8 4 8-4M12 12v8" /></>,
   }
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{icons[topic]}</svg>
 }
@@ -49,7 +48,7 @@ export default function Tasks() {
     if (view === 'map') qs.set('geo', '1')
     setLoading(true)
     setLoadError(false)
-    const activityQs = new URLSearchParams()
+    const activityQs = new URLSearchParams({ active: '1' })
     if (q.trim()) activityQs.set('q', q.trim())
     if (view === 'map') activityQs.set('geo', '1')
     const includeActivities = (kind === 'all' || kind === 'activity') && (!topic || topic === '活动')
@@ -92,12 +91,17 @@ export default function Tasks() {
     }] : [])),
     ...visible.flatMap((t) => (t.lng != null && t.lat != null ? [{
       id: t.id, kind: (t.kind === 'goods' ? 'goods' : 'task') as 'goods' | 'task', title: t.title,
+      label: t.kind === 'goods' ? (['住宿', '美食', '物品'].includes(t.category ?? '') ? t.category! : '物品') : undefined,
       meta: `${t.rewardGrains} 稻米 · ${t.area ?? '乡里'}`,
       href: `/tasks/${t.id}`, lng: Number(t.lng), lat: Number(t.lat), approx: t.geoSource === 'text',
     }] : [])),
   ]
   const unplaced = visible.length + activities.length - points.length
-  const createHref = kind === 'activity' || topic === '活动' ? '/activities/new' : `/tasks/new${kind === 'goods' ? '?kind=goods' : ''}`
+  const createHref = topic === '活动' || kind === 'activity'
+    ? '/activities/new'
+    : topic
+      ? `/tasks/new?type=${encodeURIComponent(topic)}`
+      : `/tasks/new${kind === 'goods' ? '?kind=goods' : ''}`
   const searchVisible = searchOpen || q.length > 0
 
   return (
@@ -144,14 +148,6 @@ export default function Tasks() {
         </div>
       )}
 
-      {kind === 'goods' && (
-        <div className="sj-cat-row">
-          {['全部', ...CATEGORIES].map((c) => (
-            <button key={c} className={`sj-cat${cat === c ? ' on' : ''}`} onClick={() => setCat(c)}>{c}</button>
-          ))}
-        </div>
-      )}
-
       {view === 'map' ? (
         <section className="sj-map-block">
           <MapView points={points} />
@@ -177,8 +173,10 @@ export default function Tasks() {
               <div className={`sj-cover${t.coverUrl ? '' : ' sj-cover-ph'}`}>
                 {t.coverUrl
                   ? <img src={t.coverUrl} alt="" loading="lazy" />
-                  : <span className="sj-cover-ph-label">{t.category ?? (t.kind === 'goods' ? '好物' : '任务')}</span>}
-                <span className={`sj-card-badge${t.kind === 'goods' ? ' goods' : ''}`}>{t.kind === 'goods' ? '好物' : '找人'}</span>
+                  : <span className="sj-cover-ph-label">{t.category ?? (t.kind === 'goods' ? '物品' : '任务')}</span>}
+                <span className={`sj-card-badge${t.kind === 'goods' ? ' goods' : ''}`}>
+                  {t.kind === 'goods' ? (t.category ?? '物品') : '任务'}
+                </span>
               </div>
               <div className="sj-card-body">
                 <div className="sj-card-title">{t.title}</div>
@@ -190,7 +188,7 @@ export default function Tasks() {
                   <span className="sj-meta-side">
                     {t.kind === 'goods'
                       ? (t.remaining === 0 ? '售罄' : t.stock == null ? '不限量' : `余 ${t.remaining ?? 0}`)
-                      : STATUS_LABEL[t.status] ?? t.status}
+                      : (t.slots && t.slots > 1 ? `${t.joined ?? 0}/${t.slots} 人 · ${STATUS_LABEL[t.status] ?? t.status}` : STATUS_LABEL[t.status] ?? t.status)}
                   </span>
                 </div>
               </div>

@@ -1,8 +1,10 @@
 package net.xjdao.shijiandao;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
 import android.net.http.SslCertificate;
@@ -17,6 +19,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.webkit.CookieManager;
+import android.webkit.PermissionRequest;
 import android.webkit.SslErrorHandler;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -43,6 +46,7 @@ public class MainActivity extends Activity {
     private static final String START_URL = "https://117.72.30.72:8899/";
     private static final String APP_HOST = "117.72.30.72";
     private static final int FILE_CHOOSER_REQUEST = 1001;
+    private static final int CAMERA_PERMISSION_REQUEST = 1002;
 
     private WebView webView;
     private ProgressBar progress;
@@ -53,6 +57,7 @@ public class MainActivity extends Activity {
     private boolean pageLoaded;
     private boolean splashGone;
     private ValueCallback<Uri[]> filePathCallback;
+    private PermissionRequest pendingCameraRequest;
     private String pinnedSha256;
 
     @Override
@@ -301,6 +306,29 @@ public class MainActivity extends Activity {
 
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
+            public void onPermissionRequest(PermissionRequest request) {
+                boolean video = false;
+                for (String resource : request.getResources()) {
+                    if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)) video = true;
+                }
+                if (!video || !isTrustedCameraOrigin(request.getOrigin()) || !isTrustedCameraPage() || pendingCameraRequest != null) {
+                    request.deny();
+                    return;
+                }
+                if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                    request.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+                    return;
+                }
+                pendingCameraRequest = request;
+                requestPermissions(new String[]{Manifest.permission.CAMERA}, CAMERA_PERMISSION_REQUEST);
+            }
+
+            @Override
+            public void onPermissionRequestCanceled(PermissionRequest request) {
+                if (pendingCameraRequest == request) pendingCameraRequest = null;
+            }
+
+            @Override
             public void onProgressChanged(WebView view, int newProgress) {
                 progress.setVisibility(newProgress >= 100 ? View.GONE : View.VISIBLE);
             }
@@ -327,6 +355,31 @@ public class MainActivity extends Activity {
         });
     }
 
+    private boolean isTrustedCameraOrigin(Uri origin) {
+        return origin != null && "https".equalsIgnoreCase(origin.getScheme())
+                && APP_HOST.equalsIgnoreCase(origin.getHost()) && origin.getPort() == 8899
+                && origin.getUserInfo() == null;
+    }
+
+    private boolean isTrustedCameraPage() {
+        return webView != null && webView.getUrl() != null && isTrustedCameraOrigin(Uri.parse(webView.getUrl()));
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != CAMERA_PERMISSION_REQUEST) return;
+        PermissionRequest request = pendingCameraRequest;
+        pendingCameraRequest = null;
+        if (request == null) return;
+        if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED
+                && isTrustedCameraOrigin(request.getOrigin()) && isTrustedCameraPage() && !isFinishing()) {
+            request.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+        } else {
+            request.deny();
+        }
+    }
+
     private boolean handleUrl(Uri uri) {
         if (uri == null) return false;
         String scheme = uri.getScheme();
@@ -335,6 +388,17 @@ public class MainActivity extends Activity {
         if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)) {
             String host = uri.getHost();
             if (host == null) return false;
+            // 扫码跳乡建 DAO 的站内收款码交给系统浏览器，避免旧 WebView 不支持站内页面。
+            // 不改变原有 OAuth / 商户收银台导航，只有用户确认后的收款码路径走此分支。
+            if ("https".equalsIgnoreCase(scheme) && "xjdao.net".equalsIgnoreCase(host)
+                    && (uri.getPort() == -1 || uri.getPort() == 443) && uri.getUserInfo() == null
+                    && "send=1".equals(uri.getEncodedQuery()) && uri.getFragment() == null
+                    && uri.getPathSegments().size() == 2 && "profile".equals(uri.getPathSegments().get(0))
+                    && isTrustedCameraPage()) {
+                try { startActivity(new Intent(Intent.ACTION_VIEW, uri)); }
+                catch (Exception ignored) { Toast.makeText(this, "请先安装浏览器", Toast.LENGTH_SHORT).show(); }
+                return true;
+            }
             if (host.equals(APP_HOST)
                     || host.equals("xjdao.net")
                     || host.endsWith(".xjdao.net")
@@ -460,6 +524,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (pendingCameraRequest != null) {
+            pendingCameraRequest.deny();
+            pendingCameraRequest = null;
+        }
         splashHandler.removeCallbacksAndMessages(null);
         webInitHandler.removeCallbacksAndMessages(null);
         if (splash != null) splash.animate().cancel();

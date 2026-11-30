@@ -16,6 +16,8 @@ export default function TaskDetail() {
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState('')
   const [photos, setPhotos] = useState<string[]>([])
+  const [uploading, setUploading] = useState(false)
+  const [submitMsg, setSubmitMsg] = useState('')
   const [rejectReason, setRejectReason] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
   const state = params.get('state')
@@ -24,7 +26,7 @@ export default function TaskDetail() {
   const [shareMsg, setShareMsg] = useState('')
   const [posted, setPosted] = useState<string | null>(null)
   const pendingDone = useRef(false)
-  const [matches, setMatches] = useState<{ nickname: string; area: string | null; skills: string[]; completed: number; score: number; reason: string }[]>([])
+  const [matches, setMatches] = useState<{ nickname: string; area: string | null; skills: string[]; avatarUrl?: string | null; completed: number; score: number; reason: string }[]>([])
   const [showLocate, setShowLocate] = useState(false)
   const [locatePos, setLocatePos] = useState<{ lng: number; lat: number } | null>(null)
   const [locateAddress, setLocateAddress] = useState('')
@@ -86,25 +88,44 @@ export default function TaskDetail() {
   }
 
   async function pickFiles(e: React.ChangeEvent<HTMLInputElement>) {
-    for (const f of Array.from(e.target.files ?? []).slice(0, 9 - photos.length)) {
-      try { const r = await uploadImage(f); setPhotos((p) => [...p, r.url]) } catch (err: any) { setError(err.message) }
+    const picked = Array.from(e.target.files ?? []).slice(0, 9 - photos.length)
+    if (!picked.length) return
+    setUploading(true); setError('')
+    try {
+      for (const f of picked) {
+        try { const r = await uploadImage(f); setPhotos((p) => [...p, r.url]) } catch (err: any) { setError(err.message) }
+      }
+    } finally {
+      setUploading(false)
+      if (fileRef.current) fileRef.current.value = ''
     }
-    if (fileRef.current) fileRef.current.value = ''
+  }
+
+  async function submitWorkNow() {
+    if (note.trim().length < 10) { setError('交付说明至少 10 个字，写清楚你交付了什么。'); return }
+    if (!photos.length) { setError('至少上传 1 张交付照片。'); return }
+    setBusy(true); setError(''); setSubmitMsg('')
+    try {
+      await api.post(`/api/tasks/${id}/submit`, { note, photos })
+      setSubmitMsg('已提交，等待发布者验收。')
+      await load()
+      window.setTimeout(() => document.querySelector('.sj-submit-done')?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 80)
+    } catch (e: any) {
+      setError(e.message)
+    } finally { setBusy(false) }
   }
 
   async function witnessPass() {
     setBusy(true); setError('')
     try {
-      const r = await api.post<Task & { paymentError?: string | null }>(`/api/tasks/${id}/witness`, { decision: 'pass' })
-      if (r.checkoutUrl) { window.location.assign(r.checkoutUrl); return }
+      const r = await api.post<Task & { paymentError?: string | null; checkouts?: { checkoutUrl?: string; nickname: string; amount: string; error?: string }[] }>(`/api/tasks/${id}/witness`, { decision: 'pass' })
+      const list = r.checkouts ?? []
+      if (list.length <= 1 && r.checkoutUrl) { window.location.assign(r.checkoutUrl); return }
       setTask(r)
-      setError(r.paymentError === 'PAYEE_NOT_BOUND'
-        ? '验收已通过并记录实践；接单人尚未绑定收款应用，付款未完成。'
-        : r.paymentError === 'PAYEE_CONFIG_REQUIRED'
-          ? '验收已通过并记录实践；请接单人补全收款钱包及稻米资产信息，付款未完成。'
-          : r.paymentError === 'PAYEE_CHANGED' || r.paymentError === 'MANUAL_REVIEW'
-            ? '验收已通过并记录实践；收款信息或原付款单需人工核对，付款未完成。'
-            : '验收已通过并记录实践；暂时无法打开收银台，付款未完成，可稍后重试。')
+      const missing = list.filter((c) => !c.checkoutUrl)
+      setError(missing.length
+        ? `${missing.map((c) => c.nickname).join('、')} 还没绑定收款应用，先付其他人；绑定后再回来付。`
+        : (r.paymentError ? '验收已通过并记录实践；暂时无法打开收银台，可稍后重试。' : ''))
     } catch (e: any) { setError(e.message) } finally { setBusy(false) }
   }
 
@@ -136,10 +157,10 @@ export default function TaskDetail() {
     }
   }
 
-  async function checkout(path: string) {
+  async function checkout(path: string, body?: any) {
     setBusy(true); setError('')
     try {
-      const r = await api.post<{ checkoutUrl: string }>(path)
+      const r = await api.post<{ checkoutUrl: string }>(path, body)
       window.location.assign(r.checkoutUrl)
     } catch (e: any) { setError(e.message); setBusy(false) }
   }
@@ -148,7 +169,13 @@ export default function TaskDetail() {
   if (!task) return <div className="sj-page"><div className="sj-empty-block">正在打开…</div></div>
   const t = task
   const isGoods = t.kind === 'goods'
-  const tone = t.status === 'completed' ? 'done' : ['awaiting_payment', 'submitted'].includes(t.status) ? 'wait' : ''
+  const effectiveStatus = isGoods && t.status === 'open' && t.remaining === 0 ? 'sold_out' : t.status
+  const tone = effectiveStatus === 'completed' || effectiveStatus === 'sold_out' ? 'done' : ['awaiting_payment', 'submitted'].includes(effectiveStatus) ? 'wait' : ''
+  const goodsStatus: Record<string, string> = { open: '在售', sold_out: '售罄', cancelled: '已下架', completed: '已完成' }
+  const statusText = isGoods ? (goodsStatus[effectiveStatus] ?? STATUS_LABEL[effectiveStatus] ?? effectiveStatus) : (STATUS_LABEL[effectiveStatus] ?? effectiveStatus)
+  const badgeText = isGoods && t.category ? `${t.category} · ${statusText}` : statusText
+  const payeeReady = isGoods ? t.publisher.payeeReady : !!t.worker?.payeeReady
+  const payeeLabel = !isGoods && !t.worker ? '等待接单' : payeeReady ? '已绑定收款应用' : '未绑定'
 
   return (
     <div className="sj-page">
@@ -166,7 +193,7 @@ export default function TaskDetail() {
       <div className="sj-detail">
         <div className="sj-detail-main">
           <div className="sj-entry-head" style={{ marginBottom: 0 }}>
-            <span className={`sj-state ${tone}`}>{t.category ?? STATUS_LABEL[t.status] ?? t.status}</span>
+            <span className={`sj-state ${tone}`}>{badgeText}</span>
             <span className="sj-hash">{new Date(t.createdAt).toLocaleString('zh-CN')}</span>
           </div>
 
@@ -179,11 +206,11 @@ export default function TaskDetail() {
 
           <p className="sj-detail-desc">{t.description}</p>
 
-          {t.coverUrl && (
-            <div className="sj-detail-cover">
-              <img src={t.coverUrl} alt="" />
+          {(t.photos?.length ?? 0) > 0 || t.coverUrl ? (
+            <div className="sj-photo-gallery">
+              {(t.photos?.length ? t.photos : [t.coverUrl!]).map((p) => <img key={p} src={p} alt="" loading="lazy" />)}
             </div>
-          )}
+          ) : null}
 
           <dl className="sj-meta">
             <div>
@@ -201,12 +228,12 @@ export default function TaskDetail() {
               </div>
             )}
             <div>
-              <dt>{isGoods ? '已售' : '接单人'}</dt>
-              <dd>{isGoods ? `${t.soldCount} 份` : (t.worker ? t.worker.nickname : '还没人抢')}</dd>
+              <dt>{isGoods ? '已售' : '参与'}</dt>
+              <dd>{isGoods ? `${t.soldCount} 份` : (t.joined ? `${t.joined}/${t.slots ?? 1} 人` : '还没人接')}</dd>
             </div>
             <div>
               <dt>收款能力</dt>
-              <dd>{t.worker?.payeeReady || t.publisher.payeeReady ? '已绑定收款应用' : '未绑定'}</dd>
+              <dd>{payeeLabel}</dd>
             </div>
             {t.area && (
               <div>
@@ -215,6 +242,30 @@ export default function TaskDetail() {
               </div>
             )}
           </dl>
+
+          {!isGoods && (t.workers?.length ?? 0) > 0 && (
+            <section className="sj-workers">
+              <h3>参与者 {t.joined}/{t.slots}</h3>
+              <ul>
+                {t.workers!.map((w, i) => (
+                  <li key={`${w.handle || w.nickname}-${i}`}>
+                    <b>{w.nickname}</b>
+                    <span className="sj-hint" style={{ margin: 0 }}>
+                      {w.accepted ? `已到账 ${w.share} 稻米`
+                        : w.submitted ? `已提交 · ${w.share ?? '待分配'} 稻米`
+                          : w.share ? `${w.share} 稻米` : '等人数满锁定份额'}
+                    </span>
+                    {t.isPublisher && !w.submitted && ['open', 'in_progress'].includes(t.status) && w.id && (
+                      <button type="button" className="sj-mini" disabled={busy}
+                        onClick={() => { if (window.confirm(`把 ${w.nickname} 移出任务？`)) void act(() => api.delete(`/api/tasks/${t.id}/workers/${w.id}`)) }}>
+                        移出
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
 
           {isOwner && (
             <section className="sj-locate">
@@ -285,9 +336,13 @@ export default function TaskDetail() {
               <>
                 <button className="sj-btn" disabled={busy}
                   onClick={() => act(() => api.post(`/api/tasks/${t.id}/claim`))}>
-                  {busy ? '抢单中…' : '抢单 · 我来做'}
+                  {busy ? '加入中…' : (t.slots && t.slots > 1 ? `加入任务 · 还差 ${Math.max(0, t.slots - (t.joined ?? 0))} 人` : '抢单 · 我来做')}
                 </button>
-                <p className="sj-hint">先到先得。抢到后你会进入「进行中」，交付成果等发布者见证。</p>
+                <p className="sj-hint">
+                  {t.slots && t.slots > 1
+                    ? `这个任务需要 ${t.slots} 人一起做，赏金按人数平均分配（余数给先接的人）。`
+                    : '先到先得。抢到后你会进入「进行中」，交付成果等发布者见证。'}
+                </p>
               </>
             )}
 
@@ -302,7 +357,7 @@ export default function TaskDetail() {
               </>
             )}
 
-            {t.isWorker && !isGoods && ['in_progress', 'submitted'].includes(t.status) && (
+            {t.isWorker && !isGoods && t.canSubmit && (
               <div className="sj-form" style={{ marginTop: 10 }}>
                 <label className="sj-field">
                   <span>交付说明</span>
@@ -310,14 +365,31 @@ export default function TaskDetail() {
                 </label>
                 <div className="sj-entry-photos">
                   {photos.map((p) => <img key={p} src={p} alt="" />)}
-                  {photos.length < 9 && <button type="button" className="sj-thumb-add" onClick={() => fileRef.current?.click()}>+</button>}
+                  {photos.length < 9 && <button type="button" className="sj-thumb-add" disabled={uploading} onClick={() => fileRef.current?.click()}>＋</button>}
                   <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={pickFiles} />
                 </div>
-                <button className="sj-btn" disabled={busy || note.trim().length < 10 || photos.length === 0}
-                  onClick={() => act(() => api.post(`/api/tasks/${t.id}/submit`, { note, photos }))}>
-                  提交成果（{photos.length}/9）
+                {uploading && <p className="sj-hint" style={{ margin: '6px 0 0' }}>图片上传中，传完再提交…</p>}
+                {!uploading && note.trim().length < 10 && <p className="sj-hint" style={{ margin: '6px 0 0' }}>交付说明还差 {10 - note.trim().length} 个字</p>}
+                {!uploading && photos.length === 0 && <p className="sj-hint" style={{ margin: '6px 0 0' }}>至少上传 1 张交付照片</p>}
+                {error && <p className="sj-error" style={{ margin: '6px 0 0' }} role="alert">{error}</p>}
+                <button className="sj-btn" disabled={busy || uploading} onClick={submitWorkNow}>
+                  {uploading ? '图片上传中…' : busy ? '正在提交…' : `提交成果（${photos.length}/9）`}
                 </button>
               </div>
+            )}
+
+            {t.isWorker && !isGoods && !t.canSubmit && t.mySubmission && ['in_progress', 'submitted'].includes(t.status) && (
+              <div className="sj-submit-done" role="status" style={{ marginTop: 10 }}>
+                <p className="sj-hint" style={{ margin: 0, color: 'var(--sj-highlight)' }}>{submitMsg || `你已提交（第 ${t.mySubmission.seq} 次），等待发布者验收。`}</p>
+              </div>
+            )}
+            {error && !t.canSubmit && <p className="sj-error" style={{ marginTop: 8 }} role="alert">{error}</p>}
+
+            {t.isWorker && !isGoods && t.status === 'in_progress' && (
+              <button className="sj-btn ghost" disabled={busy}
+                onClick={() => { if (window.confirm('放弃后任务会回到待匹配，确认放弃？')) void act(() => api.post(`/api/tasks/${t.id}/abandon`)) }}>
+                放弃接单
+              </button>
             )}
 
             {t.isPublisher && t.status === 'submitted' && (
@@ -336,10 +408,26 @@ export default function TaskDetail() {
 
             {t.isPublisher && t.status === 'awaiting_payment' && (
               <div className="sj-form" style={{ marginTop: 10 }}>
-                <p className="sj-hint" style={{ margin: 0 }}>验收已通过，稻米尚未支付，可尝试打开收银台付款。</p>
-                <button className="sj-btn" disabled={busy} onClick={() => checkout(`/api/tasks/${t.id}/pay`)}>
-                  {busy ? '正在打开…' : '去收银台付款'}
-                </button>
+                <p className="sj-hint" style={{ margin: 0 }}>验收已通过，稻米尚未付清；每人一笔，由你逐笔确认。</p>
+                {(t.payments?.length ?? 0) > 0 ? (
+                  <ul className="sj-pay-list">
+                    {t.payments!.map((p) => (
+                      <li key={p.id}>
+                        <span>{p.nickname} · {p.amount} 稻米</span>
+                        {p.status === 'paid'
+                          ? <em>已到账</em>
+                          : <button type="button" className="sj-btn" disabled={busy}
+                              onClick={() => checkout(`/api/tasks/${t.id}/pay`, { paymentId: p.id })}>
+                              {busy ? '正在打开…' : '去付款'}
+                            </button>}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <button className="sj-btn" disabled={busy} onClick={() => checkout(`/api/tasks/${t.id}/pay`)}>
+                    {busy ? '正在打开…' : '去收银台付款'}
+                  </button>
+                )}
               </div>
             )}
 
@@ -360,6 +448,7 @@ export default function TaskDetail() {
                 <ul>
                   {matches.map((m) => (
                     <li key={m.nickname}>
+                      <span className="sj-match-avatar">{m.avatarUrl ? <img src={m.avatarUrl} alt="" /> : m.nickname.slice(0, 1)}</span>
                       <b>{m.nickname}</b>
                       <span className="sj-hint" style={{ margin: 0 }}>
                         {m.area ?? '—'}{m.completed ? ` · 完成过 ${m.completed} 单` : ''}
@@ -371,9 +460,13 @@ export default function TaskDetail() {
               </div>
             )}
 
-            {t.isPublisher && t.status === 'open' && (
-              <button className="sj-btn ghost" disabled={busy} onClick={() => act(() => api.post(`/api/tasks/${t.id}/cancel`))}>
-                {isGoods ? '下架' : '取消任务'}
+            {t.isPublisher && ['open', 'in_progress'].includes(t.status) && (
+              <button className="sj-btn ghost" disabled={busy}
+                onClick={() => {
+                  if (t.status === 'in_progress' && !window.confirm('取消后接单人会被释放，确认取消？')) return
+                  void act(() => api.post(`/api/tasks/${t.id}/cancel`))
+                }}>
+                {isGoods ? '下架' : t.status === 'open' ? '取消任务' : '取消并释放接单人'}
               </button>
             )}
 

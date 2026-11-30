@@ -13,17 +13,22 @@ export type MapPoint = {
   lat: number
   /** 由文字地点解析来的坐标，位置是近似的 */
   approx: boolean
+  /** 图钉文字，默认按 kind 推导；选点时用「位置」 */
+  label?: string
 }
 
 const DALI: [number, number] = [100.267, 25.606]
-const pinText = (kind: MapPoint['kind']) => (kind === 'activity' ? '活动' : kind === 'goods' ? '好物' : '找人')
+/** 地图只标这五种发布类型，不再出现「找人 / 找事」这类旧说法 */
+export const MAP_LABELS = ['住宿', '美食', '活动', '任务', '物品'] as const
+const pinText = (kind: MapPoint['kind']) => (kind === 'activity' ? '活动' : kind === 'goods' ? '物品' : '任务')
+const pinLabel = (p: MapPoint) => (p.label === '位置' ? '位置' : p.label && (MAP_LABELS as readonly string[]).includes(p.label) ? p.label : pinText(p.kind))
 
 function markerContent(p: MapPoint, onPick: (p: MapPoint) => void) {
   const el = document.createElement('button')
   el.type = 'button'
   el.className = `sj-map-pin ${p.kind}${p.approx ? ' approx' : ''}`
   el.title = p.title
-  el.innerHTML = `<i aria-hidden="true"></i><span>${pinText(p.kind)}</span>`
+  el.innerHTML = `<i aria-hidden="true"></i><span>${pinLabel(p)}</span>`
   el.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); onPick(p) })
   return el
 }
@@ -104,7 +109,7 @@ export function LocationPicker({ value, onChange, onAddress }: {
       const start = value ? [value.lng, value.lat] : DALI
       const map = new AMap.Map(box.current, { zoom: value ? 15 : 11, center: start, viewMode: '2D' })
       mapRef.current = map
-      const emptyPoint: MapPoint = { id: 'pick', kind: 'task', title: '位置', meta: '', href: '', lng: DALI[0], lat: DALI[1], approx: false }
+      const emptyPoint: MapPoint = { id: 'pick', kind: 'task', title: '位置', meta: '', href: '', lng: DALI[0], lat: DALI[1], approx: false, label: '位置' }
       const apply = (lng: number, lat: number) => {
         const point = { lng: Math.round(lng * 1e6) / 1e6, lat: Math.round(lat * 1e6) / 1e6 }
         onChange(point)

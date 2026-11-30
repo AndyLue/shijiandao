@@ -2,9 +2,11 @@ import type { FastifyInstance } from 'fastify'
 import { createHash } from 'node:crypto'
 import { config } from '../config.ts'
 import { db, iso, nowIso, tx, uid } from '../db.ts'
-import { assertCheckoutUrl, createIntent, getIntent, RiceError, verifyPayment } from '../rice.ts'
+import { assertCheckoutUrl, createIntent, getIntent, humanRiceError, RiceError, verifyPayment } from '../rice.ts'
+import { isCanonicalAmount } from '../shared.ts'
 import { currentUser } from '../session.ts'
 import { createRecord } from './records.ts'
+import { acceptTaskMulti, ensureTaskRecords, settleWorkerPayment } from '../task-workers.ts'
 
 /**
  * 本应用不做资金池：每一次收款都是「付款人 → 某个收款应用的钱包」。
@@ -22,19 +24,34 @@ export function payeeCredential(payeeUserId: string | null): string | undefined 
 export async function startPayment(input: {
   payerId: string
   payeeUserId: string | null
-  kind: 'task' | 'goods' | 'record' | 'order'
+  kind: 'task' | 'goods' | 'record' | 'order' | 'p2p'
   amount: string
   payload: any
   note?: string
 }) {
   const credential = payeeCredential(input.payeeUserId)
-  if (!config.rice.mock && input.payeeUserId && !credential) throw new RiceError(422, 'PAYEE_NOT_BOUND')
+  const payee = input.payeeUserId
+    ? (db.prepare('SELECT payee_wallet_id, payee_point_id FROM users WHERE id = ?').get(input.payeeUserId) as any)
+    : null
+  if (!config.rice.mock && input.payeeUserId && (!credential || !payee?.payee_wallet_id || !payee?.payee_point_id)) {
+    throw new RiceError(422, 'PAYEE_NOT_BOUND')
+  }
+  // 非任务付款（商品等）也要把收款钱包/积分固化下来，回跳时核对到卖家，而不是平台账户。
+  const credentialHash = credential ? createHash('sha256').update(credential).digest('hex') : null
+  const payload = input.payeeUserId
+    ? {
+        ...input.payload,
+        payeeWallet: payee?.payee_wallet_id ?? (config.rice.mock ? (config.rice.payeeAccountId || 'mock_payee') : null),
+        payeePoint: payee?.payee_point_id ?? (config.rice.mock ? (config.rice.pointId || 'mock_point') : null),
+        ...(credentialHash ? { credentialHash } : {}),
+      }
+    : input.payload
   const pid = uid('pay')
   db.prepare(
     `INSERT INTO payments (id, user_id, kind, payee_user_id, amount, payload_json, external_order_id, status, expires_at, created_at)
      VALUES (?,?,?,?,?,?,?, 'pending', ?, ?)`,
   ).run(pid, input.payerId, input.kind, input.payeeUserId, input.amount,
-    JSON.stringify(input.payload), pid, iso(Date.now() + config.rice.orderTtlMs), nowIso())
+    JSON.stringify(payload), pid, iso(Date.now() + config.rice.orderTtlMs), nowIso())
 
   try {
     const payment = await createIntent(pid, input.amount, credential)
@@ -50,36 +67,20 @@ export async function startPayment(input: {
 
 // Acceptance is durable even if the payee is not ready or Rice is unavailable.
 // Records are public: do not publish a worker's submission text/photos without consent.
-function ensureTaskRecords(task: any) {
-  for (const [userId, counterpartyId, note] of [
-    [task.accepted_by, task.publisher_id, `完成了「${task.title}」，成果已通过验收。`],
-    [task.publisher_id, task.accepted_by, `验收通过了「${task.title}」的成果。`],
-  ]) {
-    const existing = db.prepare(`SELECT id FROM records WHERE ref_type='task' AND ref_id=? AND user_id=? AND source='system' LIMIT 1`).get(task.id, userId)
-    if (!existing) createRecord({ userId, counterpartyId, note, place: task.area ?? null,
-      refType: 'task', refId: task.id, title: task.title, source: 'system' })
-  }
+/** 老任务（没有 task_workers 行）补一条参与者记录，保证历史接单人也能结算 */
+function ensureLegacyWorker(task: any) {
+  if (!task?.accepted_by) return
+  const row = db.prepare('SELECT 1 FROM task_workers WHERE task_id = ? AND user_id = ?').get(task.id, task.accepted_by)
+  if (row) return
+  db.prepare('INSERT INTO task_workers (task_id, user_id, share, joined_at, submitted_at) VALUES (?,?,?,?,?)')
+    .run(task.id, task.accepted_by, task.reward_grains, task.accepted_at ?? task.created_at, task.submitted_at ?? nowIso())
 }
 
 export function acceptTask(taskId: string, actorId: string, via?: string) {
-  return tx(() => {
-    const task = db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId) as any
-    if (!task || task.publisher_id !== actorId || task.status !== 'submitted' || !task.accepted_by || task.accepted_by === actorId || (task.kind ?? 'task') !== 'task') return null
-    const sub = db.prepare('SELECT id FROM submissions WHERE task_id=? AND user_id=? ORDER BY seq DESC LIMIT 1').get(task.id, task.accepted_by)
-    if (!sub) return null
-    const pid = uid('pay')
-    const stamp = nowIso()
-    db.prepare(`INSERT INTO payments (id,user_id,kind,payee_user_id,amount,payload_json,external_order_id,status,expires_at,created_at)
-      VALUES (?,?,'task',?,?,?,?,'pending',?,?)`).run(pid, actorId, task.accepted_by, task.reward_grains,
-        JSON.stringify({ taskId, credentialLock: true }), pid, iso(Date.now() + config.rice.orderTtlMs), stamp)
-    const changed = db.prepare(`UPDATE tasks SET status='awaiting_payment', payment_id=?, updated_at=? WHERE id=? AND status='submitted'`)
-      .run(pid, stamp, taskId)
-    if (!Number(changed.changes)) throw new Error('task acceptance conflict')
-    ensureTaskRecords(task)
-    db.prepare('INSERT INTO task_events (id,task_id,actor_id,kind,payload_json,created_at) VALUES (?,?,?,?,?,?)')
-      .run(uid('tev'), taskId, actorId, 'witnessed', JSON.stringify({ paymentId: pid, ...(via ? { via } : {}) }), stamp)
-    return pid
-  })
+  const task = db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId) as any
+  if (task) ensureLegacyWorker(task)
+  const result = acceptTaskMulti(taskId, actorId, via)
+  return result?.paymentIds?.[0] ?? null
 }
 
 // Reuse the same external order after timeouts; never fall back to the platform wallet.
@@ -109,7 +110,7 @@ export async function taskCheckout(paymentId: string) {
   })
   const check = (intent: any, expectedId?: string) => {
     if ((expectedId && intent.id !== expectedId) || intent.external_order_id !== pay.external_order_id || intent.amount !== pay.amount ||
-        intent.point_id !== snapshot.payload.payeePoint || intent.payee_account_id !== snapshot.payload.payeeWallet) throw new RiceError(409, 'MANUAL_REVIEW')
+        intent.point_id !== snapshot.payload.payeePoint || (!!intent.payee_account_id && intent.payee_account_id !== snapshot.payload.payeeWallet)) throw new RiceError(409, 'MANUAL_REVIEW')
     if (intent.status === 'expired' || intent.status === 'canceled') {
       db.prepare(`UPDATE payments SET status=? WHERE id=? AND status='pending' AND rice_payment_id=?`).run(intent.status, pay.id, intent.id)
       throw new RiceError(409, 'PAYMENT_CLOSED')
@@ -144,13 +145,18 @@ export async function settlePayment(paymentId: string, payerId: string) {
     if (!payload.credentialLock || !payload.credentialHash || !payload.payeeWallet || !payload.payeePoint) return { state: 'manual_review' as const }
     if (payload.credentialHash !== createHash('sha256').update(config.rice.mock ? 'mock' : credential!).digest('hex')) return { state: 'payee_changed' as const }
   }
+  if (row.kind === 'p2p') {
+    if (!payload.payeeWallet || !payload.payeePoint) return { state: 'manual_review' as const }
+    if (!config.rice.mock && (!credential || !payload.credentialHash ||
+      payload.credentialHash !== createHash('sha256').update(credential).digest('hex'))) return { state: 'payee_changed' as const }
+  }
   const p = await getIntent(row.rice_payment_id, credential)
   if (p.id !== row.rice_payment_id) return { state: 'mismatch:id' as const }
   if (p.external_order_id !== row.external_order_id) return { state: 'mismatch:external' as const }
-  if (row.kind === 'task') {
+  if (row.kind === 'task' || row.kind === 'p2p') {
     if (p.point_id !== payload.payeePoint) return { state: 'mismatch:point' as const }
-    if (p.payee_account_id !== payload.payeeWallet) return { state: 'mismatch:payee' as const }
-  } else if (config.rice.pointId && p.point_id !== config.rice.pointId) return { state: 'mismatch:point' as const }
+    if (p.payee_account_id && p.payee_account_id !== payload.payeeWallet) return { state: 'mismatch:payee' as const }
+  } else if (row.kind !== 'goods' && config.rice.pointId && p.point_id !== config.rice.pointId) return { state: 'mismatch:point' as const }
   if (p.amount !== row.amount) return { state: 'mismatch:amount' as const }
   if (p.status !== 'succeeded') {
     if (row.kind === 'task' && (p.status === 'expired' || p.status === 'canceled')) {
@@ -159,13 +165,28 @@ export async function settlePayment(paymentId: string, payerId: string) {
     return { state: p.status as string }
   }
   if (!p.transaction_id) return { state: 'mismatch:txn' as const }
-  if (row.kind !== 'task') {
+  if (row.kind === 'goods') {
+    if (!config.rice.mock) {
+      if (!payload.payeeWallet || !payload.payeePoint) return { state: 'manual_review' as const }
+      if (p.point_id !== payload.payeePoint) return { state: 'mismatch:point' as const }
+      if (p.payee_account_id && p.payee_account_id !== payload.payeeWallet) return { state: 'mismatch:payee' as const }
+    }
+  } else if (row.kind !== 'task' && row.kind !== 'p2p') {
     const guard = verifyPayment(p, { rice_payment_id: row.rice_payment_id, external_order_id: row.external_order_id, amount: row.amount })
     if (!guard.ok) return { state: `mismatch:${guard.reason}` as string }
   }
 
   db.exec('BEGIN IMMEDIATE')
   try {
+    if (row.kind === 'goods') {
+      const goodsOrder = db.prepare('SELECT * FROM orders WHERE id = ?').get(payload.orderId) as any
+      const goodsRow = db.prepare('SELECT * FROM tasks WHERE id = ?').get(payload.taskId) as any
+      const guard = !goodsOrder || goodsOrder.status !== 'pending' ? 'order_closed'
+        : !goodsRow || (goodsRow.kind ?? 'task') !== 'goods' || goodsRow.status === 'cancelled' ? 'goods_unavailable'
+          : goodsRow.stock != null && (goodsRow.sold_count ?? 0) >= goodsRow.stock ? 'sold_out'
+            : null
+      if (guard) { db.exec('ROLLBACK'); return { state: guard as string } }
+    }
     const upd = db.prepare(
       `UPDATE payments SET status = 'paid', rice_transaction_id = ?, paid_at = ? WHERE id = ? AND status = 'pending'`,
     ).run(p.transaction_id, nowIso(), row.id)
@@ -204,21 +225,29 @@ export async function settlePayment(paymentId: string, payerId: string) {
         resultId = payload.orderId
       } else if (row.kind === 'task') {
         const task = db.prepare('SELECT * FROM tasks WHERE id = ?').get(payload.taskId) as any
+        const workers = task
+          ? (db.prepare('SELECT * FROM task_workers WHERE task_id = ?').all(task.id) as any[]) : []
+        const workerRow = workers.find((w) => w.user_id === row.payee_user_id)
+        // 老单人任务没有参与者行，按 accepted_by + 全额比对兼容
+        const legacySingle = !workers.length && task?.accepted_by === row.payee_user_id && task?.reward_grains === row.amount
+        const shareOk = !!workerRow && (!workerRow.share || workerRow.share === row.amount)
         if (!task || (task.kind ?? 'task') !== 'task' || task.status !== 'awaiting_payment' ||
-            task.payment_id !== row.id || task.publisher_id !== row.user_id ||
-            task.accepted_by !== row.payee_user_id || task.reward_grains !== row.amount) {
+            task.publisher_id !== row.user_id || !(legacySingle || shareOk)) {
           throw new Error('task payment does not match acceptance')
         }
-        db.prepare(`UPDATE tasks SET status = 'completed', finished_at = ?, payment_id = ? WHERE id = ? AND status = 'awaiting_payment'`)
-          .run(nowIso(), row.id, payload.taskId)
-        db.prepare('INSERT INTO task_events (id, task_id, actor_id, kind, payload_json, created_at) VALUES (?,?,?,?,?,?)')
-          .run(uid('tev'), payload.taskId, row.user_id, 'paid', JSON.stringify({ amount: row.amount, paymentId: row.id }), nowIso())
-
-        ensureTaskRecords(task)
-        const update = db.prepare(`UPDATE records SET amount=?, role=? WHERE ref_type='task' AND ref_id=? AND user_id=? AND source='system' AND role IS NULL AND amount IS NULL`)
-        update.run(row.amount, 'earned', task.id, task.accepted_by)
-        update.run(row.amount, 'paid', task.id, task.publisher_id)
+        const paid = settleWorkerPayment(task.id, row.payee_user_id, row.amount, row.id)
+        if (paid.allPaid) {
+          db.prepare(`UPDATE tasks SET status = 'completed', finished_at = ?, payment_id = ? WHERE id = ? AND status = 'awaiting_payment'`)
+            .run(nowIso(), row.id, payload.taskId)
+          db.prepare(`UPDATE records SET amount=?, role='paid' WHERE ref_type='task' AND ref_id=? AND user_id=? AND source='system' AND role IS NULL`)
+            .run(task.reward_grains, task.id, task.publisher_id)
+        }
+        db.prepare(`UPDATE records SET amount=?, role='earned' WHERE ref_type='task' AND ref_id=? AND user_id=? AND source='system' AND role IS NULL AND amount IS NULL`)
+          .run(row.amount, task.id, row.payee_user_id)
         resultId = payload.taskId
+      } else if (row.kind === 'p2p') {
+        // 点对点扫码付款：钱已进收款人钱包，不再生成实践记录，只在双方支付流水里留痕。
+        resultId = row.payee_user_id
       }
       db.prepare('UPDATE payments SET result_id = ? WHERE id = ?').run(resultId, row.id)
     }
@@ -237,7 +266,7 @@ export async function paymentRoutes(app: FastifyInstance) {
     const row = db.prepare('SELECT payee_app_id, payee_wallet_id, payee_point_id, payee_credential FROM users WHERE id = ?').get(me.id) as any
     return {
       ok: true,
-      data: row?.payee_credential
+      data: row?.payee_credential && row?.payee_wallet_id && row?.payee_point_id
         ? { bound: true, appId: row.payee_app_id, walletId: row.payee_wallet_id, pointId: row.payee_point_id }
         : { bound: false },
     }
@@ -249,11 +278,25 @@ export async function paymentRoutes(app: FastifyInstance) {
     const b = (req.body ?? {}) as any
     const appId = String(b.appId ?? '').trim()
     const credential = String(b.credential ?? '').trim()
-    if (!appId || credential.length < 16) {
-      return reply.code(422).send({ ok: false, error: { code: 'INVALID_INPUT', message: '请填写应用 ID 与完整密钥' } })
+    const walletId = String(b.walletId ?? '').trim().slice(0, 64)
+    const pointId = String(b.pointId ?? '').trim().slice(0, 64)
+    if (!appId || credential.length < 16 || !walletId || !pointId) {
+      return reply.code(422).send({ ok: false, error: { code: 'INVALID_INPUT', message: '请填完整：应用 ID、应用密钥、钱包 ID、积分 ID' } })
+    }
+    // 用不存在的订单探一下 key：404 = 应用凭证有效但订单不存在；401 = 无效。
+    // 不创建真实支付单，避免绑定一次就留下 pending。
+    try {
+      await getIntent('__payee_bind_probe__', credential)
+    } catch (e) {
+      if (!(e instanceof RiceError && e.status === 404)) {
+        return reply.code(422).send({ ok: false, error: {
+          code: 'PAYEE_CREDENTIAL_INVALID',
+          message: '收款应用密钥无效或应用未启用，请到 xjdao 应用卡片重新复制密钥',
+        } })
+      }
     }
     db.prepare('UPDATE users SET payee_app_id = ?, payee_credential = ?, payee_wallet_id = ?, payee_point_id = ? WHERE id = ?')
-      .run(appId, credential, String(b.walletId ?? '').slice(0, 64) || null, String(b.pointId ?? '').slice(0, 64) || null, me.id)
+      .run(appId, credential, walletId, pointId, me.id)
     return { ok: true, data: { bound: true, appId } }
   })
 
@@ -263,16 +306,82 @@ export async function paymentRoutes(app: FastifyInstance) {
     return { ok: true, data: { bound: false } }
   })
 
+  /* ---------- 扫码付款：收款码只带 handle，金额由付款人输入；真实收款仍走收款人自己的应用 ---------- */
+  app.get('/api/pay/:handle', async (req, reply) => {
+    const handle = String((req.params as any).handle ?? '').trim()
+    const row = db.prepare('SELECT id, handle, nickname, area, payee_credential, payee_wallet_id, payee_point_id FROM users WHERE handle = ?').get(handle) as any
+    if (!row) return reply.code(404).send({ ok: false, error: { code: 'NOT_FOUND', message: '找不到这个收款人' } })
+    return {
+      ok: true,
+      data: {
+        handle: row.handle, nickname: row.nickname ?? row.handle, area: row.area ?? null,
+        payeeReady: !!(row.payee_credential && row.payee_wallet_id && row.payee_point_id),
+      },
+    }
+  })
+
+  app.post('/api/pay/:handle', async (req, reply) => {
+    const me = currentUser(req)
+    if (!me) return reply.code(401).send({ ok: false, error: { code: 'UNAUTHORIZED', message: '请先登录' } })
+    const handle = String((req.params as any).handle ?? '').trim()
+    const payee = db.prepare('SELECT * FROM users WHERE handle = ?').get(handle) as any
+    if (!payee) return reply.code(404).send({ ok: false, error: { code: 'NOT_FOUND', message: '找不到这个收款人' } })
+    if (payee.id === me.id) return reply.code(403).send({ ok: false, error: { code: 'SELF_PAY', message: '不能给自己付款' } })
+    const b = (req.body ?? {}) as any
+    const amount = String(b.amount ?? '').trim()
+    if (!isCanonicalAmount(amount)) return reply.code(422).send({ ok: false, error: { code: 'INVALID_AMOUNT', message: '稻米金额必须是正整数' } })
+    const note = String(b.note ?? '').trim().slice(0, 80)
+    if (!config.rice.mock && (!payee.payee_credential || !payee.payee_wallet_id || !payee.payee_point_id)) {
+      return reply.code(422).send({ ok: false, error: { code: 'PAYEE_NOT_BOUND', message: '对方还没有绑定完整的收款应用，暂时不能付款' } })
+    }
+    try {
+      const pay = await startPayment({
+        payerId: me.id, payeeUserId: payee.id, kind: 'p2p', amount,
+        payload: { handle: payee.handle, note },
+      })
+      return {
+        ok: true,
+        data: {
+          paymentId: pay.paymentId, checkoutUrl: pay.checkoutUrl, amount: pay.amount,
+          payee: { handle: payee.handle, nickname: payee.nickname ?? payee.handle },
+        },
+      }
+    } catch (e: any) {
+      const code = e?.code ?? 'RICE_UPSTREAM_ERROR'
+      const message = code === 'PAYEE_NOT_BOUND' ? '对方还没有绑定完整的收款应用'
+        : code === 'PAYEE_CHANGED' || code === 'MANUAL_REVIEW' ? '收款信息需要人工核对，暂时不能付款'
+        : code === 'PAYEE_CONFIG_REQUIRED' ? '对方的收款应用缺少钱包或积分 ID'
+        : humanRiceError(code) ?? '支付通道暂时不可用'
+      return reply.code(e?.status === 422 ? 422 : e?.status === 409 ? 409 : 502).send({ ok: false, error: { code, message } })
+    }
+  })
+
   app.get('/api/payments', async (req, reply) => {
     const me = currentUser(req)
     if (!me) return reply.code(401).send({ ok: false, error: { code: 'UNAUTHORIZED', message: '请先登录' } })
-    const rows = db.prepare('SELECT * FROM payments WHERE user_id = ? ORDER BY created_at DESC LIMIT 50').all(me.id) as any[]
+    const rows = db.prepare(`
+      SELECT p.*, payer.nickname AS payer_nickname, payer.handle AS payer_handle,
+        payee.nickname AS payee_nickname, payee.handle AS payee_handle
+      FROM payments p
+      LEFT JOIN users payer ON payer.id = p.user_id
+      LEFT JOIN users payee ON payee.id = p.payee_user_id
+      WHERE p.user_id = ? OR (p.kind = 'p2p' AND p.payee_user_id = ?)
+      ORDER BY p.created_at DESC LIMIT 50
+    `).all(me.id, me.id) as any[]
     return {
       ok: true,
-      data: rows.map((r) => ({
-        id: r.id, kind: r.kind, amount: r.amount, status: r.status,
-        resultId: r.result_id, createdAt: r.created_at, paidAt: r.paid_at, payeeUserId: r.payee_user_id,
-      })),
+      data: rows.map((r) => {
+        const incoming = r.kind === 'p2p' && r.user_id !== me.id
+        return {
+          id: r.id, kind: r.kind, amount: r.amount, status: r.status,
+          resultId: r.result_id, createdAt: r.created_at, paidAt: r.paid_at, payeeUserId: r.payee_user_id,
+          direction: incoming ? 'in' : 'out',
+          counterparty: {
+            nickname: incoming ? (r.payer_nickname ?? '对方') : (r.payee_nickname ?? '对方'),
+            handle: incoming ? (r.payer_handle ?? null) : (r.payee_handle ?? null),
+          },
+        }
+      }),
     }
   })
 
@@ -296,7 +405,9 @@ export async function paymentRoutes(app: FastifyInstance) {
     if (row.user_id !== me.id) return reply.code(403).type('text/html').send('<p>无权查看该支付单</p>')
 
     const r = await settlePayment(row.id, me.id)
-    const to = row.kind === 'task' ? `/tasks/${JSON.parse(row.payload_json).taskId}?state=${r.state}` : `/chain?state=${r.state}`
+    const to = row.kind === 'task' ? `/tasks/${JSON.parse(row.payload_json).taskId}?state=${r.state}`
+      : row.kind === 'p2p' ? `/me?pay=${encodeURIComponent(r.state)}`
+        : `/chain?state=${r.state}`
     return reply.code(303).header('location', to).header('cache-control', 'no-store').send()
   })
 }

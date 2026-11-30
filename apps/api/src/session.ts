@@ -36,6 +36,7 @@ export type SessionUser = {
   id: string; handle: string | null; nickname: string | null; xjdao_sub: string | null
   trust_score: string | null; trust_level: string | null; badge: string | null
   skills_json: string; slots_json: string; area: string | null; bio: string | null
+  avatar_url?: string | null; skills_text?: string | null
   is_admin: number; onboarded_at: string | null
 }
 
@@ -75,7 +76,7 @@ export function upsertUser(input: {
     .get(input.issuer, input.sub) as { id: string } | undefined
   if (existing) {
     db.prepare(
-      `UPDATE users SET handle = COALESCE(?, handle), nickname = COALESCE(?, nickname),
+      `UPDATE users SET handle = COALESCE(?, handle), nickname = COALESCE(nickname, ?),
         trust_score = COALESCE(?, trust_score), trust_level = COALESCE(?, trust_level),
         badge = COALESCE(?, badge) WHERE id = ?`,
     ).run(input.handle ?? null, input.nickname ?? null, input.trustScore ?? null,

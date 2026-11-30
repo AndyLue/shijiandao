@@ -10,6 +10,9 @@ export interface Candidate {
   nickname: string
   area: string | null
   skills: string[]
+  skillsText: string
+  bio: string
+  avatarUrl: string | null
   completed: number
   score: number
   reason: string
@@ -30,10 +33,14 @@ export function matchCandidates(task: any, limit = 5): Candidate[] {
   for (const u of rows) {
     const skills: string[] = JSON.parse(u.skills_json || '[]')
     const hit = skills.filter((s) => needSet.has(String(s).trim()))
+    const profileText = `${u.skills_text ?? ''} ${u.bio ?? ''}`.trim()
+    const textHits = need.filter((s) => s && profileText.includes(s))
     const reasons: string[] = []
     let score = 0
 
     if (hit.length) { score += 3 * hit.length; reasons.push(`技能对口：${hit.join('、')}`) }
+    if (textHits.length) { score += Math.min(3, textHits.length) * 1.5; reasons.push(`技能描述匹配：${textHits.slice(0, 3).join('、')}`) }
+    if (u.skills_text) score += 0.3
     if (task.area && u.area && String(u.area) === String(task.area)) { score += 2; reasons.push(`同在 ${u.area}`) }
     if (u.done > 0) { score += Math.min(3, Number(u.done)); reasons.push(`完成过 ${u.done} 单`) }
     if (u.bio) score += 0.5
@@ -45,6 +52,9 @@ export function matchCandidates(task: any, limit = 5): Candidate[] {
       nickname: u.nickname ?? '邻居',
       area: u.area ?? null,
       skills,
+      skillsText: u.skills_text ?? '',
+      bio: u.bio ?? '',
+      avatarUrl: u.avatar_url ?? null,
       completed: Number(u.done ?? 0),
       score: Math.round(score * 10) / 10,
       reason: reasons.join('；') || '资料完整',
