@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { parseScanTarget } from '../src/lib/scan-target.ts'
 
-const own = 'https://117.72.30.72:8899'
+const own = 'https://shijiandao.example'
 test('仅识别时鉴付款码和乡建 DAO 个人收款码', () => {
   const a = parseScanTarget(`${own}/pay/alice.web5.xjdao.net`, own)
   assert.equal(a?.kind, 'shijian'); assert.equal(a?.identifier, 'alice.web5.xjdao.net')

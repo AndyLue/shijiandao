@@ -9,6 +9,19 @@ export const STATUS_LABEL: Record<string, string> = {
   awaiting_payment: '待付款', completed: '已完成', cancelled: '已取消', sold_out: '售罄',
 }
 const TOPICS = ['住宿', '美食', '活动', '任务', '物品'] as const
+type SortMode = 'new' | 'near'
+const DALI_CENTER = { lng: 100.164, lat: 25.693 }
+
+function distanceM(a: { lng: number; lat: number }, b: { lng: number; lat: number }) {
+  const R = 6371000
+  const rad = (x: number) => (x * Math.PI) / 180
+  const dLat = rad(b.lat - a.lat), dLng = rad(b.lng - a.lng)
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)))
+}
+function kmText(m: number) {
+  return m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(m < 10000 ? 1 : 0)} km`
+}
 
 function TopicIcon({ topic }: { topic: typeof TOPICS[number] }) {
   const icons = {
@@ -39,6 +52,10 @@ export default function Tasks() {
   const [view, setView] = useState<'list' | 'map'>(params.get('view') === 'map' ? 'map' : 'list')
   const [geoNonce, setGeoNonce] = useState(0)
   const geoRetried = useRef(false)
+  const [sort, setSort] = useState<SortMode>('new')
+  const [origin, setOrigin] = useState<{ lng: number; lat: number; label: string } | null>(null)
+  const [locating, setLocating] = useState(false)
+  const [geoHint, setGeoHint] = useState('')
 
   useEffect(() => {
     let current = true
@@ -46,11 +63,13 @@ export default function Tasks() {
     if (q.trim()) qs.set('q', q.trim())
     if (topic) qs.set('topic', topic)
     if (view === 'map') qs.set('geo', '1')
+    if (sort === 'near' && origin) { qs.set('sort', 'near'); qs.set('lng', String(origin.lng)); qs.set('lat', String(origin.lat)) }
     setLoading(true)
     setLoadError(false)
     const activityQs = new URLSearchParams({ active: '1' })
     if (q.trim()) activityQs.set('q', q.trim())
     if (view === 'map') activityQs.set('geo', '1')
+    if (sort === 'near' && origin) { activityQs.set('sort', 'near'); activityQs.set('lng', String(origin.lng)); activityQs.set('lat', String(origin.lat)) }
     const includeActivities = (kind === 'all' || kind === 'activity') && (!topic || topic === '活动')
     Promise.allSettled([
       kind === 'activity' ? Promise.resolve([] as Task[]) : api.get<Task[]>(`/api/tasks?${qs}`),
@@ -71,7 +90,7 @@ export default function Tasks() {
       }
     }).finally(() => { if (current) setLoading(false) })
     return () => { current = false }
-  }, [kind, q, topic, view, geoNonce])
+  }, [kind, q, topic, view, geoNonce, sort, origin])
 
   // 兼容旧的“发布”入口：/tasks?new=1 直接跳到独立发布页
   const newParam = params.get('new')
@@ -83,6 +102,52 @@ export default function Tasks() {
   }, [newParam, kindParam, nav])
 
   const visible = kind === 'goods' && cat !== '全部' ? items.filter((t) => t.category === cat) : items
+
+  async function chooseNear() {
+    setSort('near')
+    setGeoHint('')
+    if (origin) return
+    setLocating(true)
+    try {
+      if (navigator.geolocation) {
+        const pos = await new Promise<GeolocationPosition>((resolve, reject) =>
+          navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: false, timeout: 6000, maximumAge: 300000 }))
+        setOrigin({ lng: pos.coords.longitude, lat: pos.coords.latitude, label: '当前位置' })
+        setLocating(false)
+        return
+      }
+    } catch { /* 用户拒绝或超时，退回按地区 */ }
+    try {
+      const area = user?.area?.trim()
+      if (area) {
+        const r = await api.get<{ candidates: { name: string; lng: number; lat: number }[] }>(`/api/geo/search?q=${encodeURIComponent(area)}`)
+        const c = r.candidates?.[0]
+        if (c) { setOrigin({ lng: Number(c.lng), lat: Number(c.lat), label: `你的地区（${area}）` }); setLocating(false); return }
+      }
+    } catch { /* 继续兜底 */ }
+    setOrigin(DALI_CENTER)
+    setGeoHint('没拿到定位，先按大理古城算距离')
+    setLocating(false)
+  }
+
+  const feed = [
+    ...activities.map((a) => ({ kind: 'activity' as const, createdAt: a.createdAt || a.startAt, activity: a, lng: a.lng, lat: a.lat })),
+    ...visible.map((t) => ({ kind: 'task' as const, createdAt: t.createdAt, task: t, lng: t.lng, lat: t.lat })),
+  ].map((x) => ({
+    ...x,
+    dist: sort === 'near' && origin && x.lng != null && x.lat != null
+      ? distanceM(origin, { lng: Number(x.lng), lat: Number(x.lat) })
+      : null,
+  }))
+  const feedSorted = [...feed].sort((a, b) => {
+    if (sort === 'near' && origin) {
+      if (a.dist == null && b.dist == null) return Date.parse(b.createdAt) - Date.parse(a.createdAt)
+      if (a.dist == null) return 1
+      if (b.dist == null) return -1
+      if (a.dist !== b.dist) return a.dist - b.dist
+    }
+    return Date.parse(b.createdAt) - Date.parse(a.createdAt)
+  })
   const points: MapPoint[] = [
     ...activities.flatMap((a) => (a.lng != null && a.lat != null ? [{
       id: a.id, kind: 'activity' as const, title: a.title,
@@ -158,37 +223,44 @@ export default function Tasks() {
           </div>
         </section>
       ) : (<>
-        <div className="sj-recommend-results"><h2>此刻推荐</h2><span>FOR YOU</span></div>
+        <div className="sj-recommend-results">
+          <h2>此刻推荐</h2>
+          <div className="sj-sort" role="group" aria-label="排序方式">
+            <button type="button" className={sort === 'new' ? 'on' : ''} aria-pressed={sort === 'new'} onClick={() => setSort('new')}>最新</button>
+            <button type="button" className={sort === 'near' ? 'on' : ''} aria-pressed={sort === 'near'} onClick={() => void chooseNear()}>{locating ? '定位中…' : '距离'}</button>
+          </div>
+        </div>
+        {sort === 'near' && <p className="sj-near-hint">{locating ? '正在获取位置…' : origin ? `按${origin.label}排序${geoHint ? ` · ${geoHint}` : ''}` : '正在获取位置…'}</p>}
         {!loading && <div className="sj-feed">
-          {activities.map((a) => (
-            <Link key={a.id} to={`/activities/${a.id}`} className="sj-card-link">
+          {feedSorted.map((item) => item.kind === 'activity' ? (
+            <Link key={item.activity.id} to={`/activities/${item.activity.id}`} className="sj-card-link">
               <div className="sj-cover sj-cover-ph"><span className="sj-cover-ph-label">活动</span><span className="sj-card-badge">活动</span></div>
-              <div className="sj-card-body"><div className="sj-card-title">{a.title}</div><p className="sj-card-desc">{a.description}</p>
-                <div className="sj-card-meta"><span>{new Date(a.startAt).toLocaleString('zh-CN')}</span><span>·</span><span>{a.location}</span></div>
+              <div className="sj-card-body"><div className="sj-card-title">{item.activity.title}</div><p className="sj-card-desc">{item.activity.description}</p>
+                <div className="sj-card-meta"><span>{new Date(item.activity.startAt).toLocaleString('zh-CN')}</span><span>·</span><span>{item.activity.location}</span>{item.dist != null && <><span>·</span><span>{kmText(item.dist)}</span></>}</div>
               </div>
             </Link>
-          ))}
-          {visible.map((t) => (
-            <Link key={t.id} to={`/tasks/${t.id}`} className="sj-card-link">
-              <div className={`sj-cover${t.coverUrl ? '' : ' sj-cover-ph'}`}>
-                {t.coverUrl
-                  ? <img src={t.coverUrl} alt="" loading="lazy" />
-                  : <span className="sj-cover-ph-label">{t.category ?? (t.kind === 'goods' ? '物品' : '任务')}</span>}
-                <span className={`sj-card-badge${t.kind === 'goods' ? ' goods' : ''}`}>
-                  {t.kind === 'goods' ? (t.category ?? '物品') : '任务'}
+          ) : (
+            <Link key={item.task.id} to={`/tasks/${item.task.id}`} className="sj-card-link">
+              <div className={`sj-cover${item.task.coverUrl ? '' : ' sj-cover-ph'}`}>
+                {item.task.coverUrl
+                  ? <img src={item.task.coverUrl} alt="" loading="lazy" />
+                  : <span className="sj-cover-ph-label">{item.task.category ?? (item.task.kind === 'goods' ? '物品' : '任务')}</span>}
+                <span className={`sj-card-badge${item.task.kind === 'goods' ? ' goods' : ''}`}>
+                  {item.task.kind === 'goods' ? (item.task.category ?? '物品') : '任务'}
                 </span>
               </div>
               <div className="sj-card-body">
-                <div className="sj-card-title">{t.title}</div>
-                <p className="sj-card-desc">{t.description}</p>
+                <div className="sj-card-title">{item.task.title}</div>
+                <p className="sj-card-desc">{item.task.description}</p>
                 <div className="sj-card-meta">
-                  <span className="sj-price">{t.rewardGrains}<small>稻米</small></span>
+                  <span className="sj-price">{item.task.rewardGrains}<small>稻米</small></span>
                   <span>·</span>
-                  <span>{t.area ?? t.publisher?.nickname ?? '乡里'}</span>
+                  <span>{item.task.area ?? item.task.publisher?.nickname ?? '乡里'}</span>
+                  {item.dist != null && <><span>·</span><span>{kmText(item.dist)}</span></>}
                   <span className="sj-meta-side">
-                    {t.kind === 'goods'
-                      ? (t.remaining === 0 ? '售罄' : t.stock == null ? '不限量' : `余 ${t.remaining ?? 0}`)
-                      : (t.slots && t.slots > 1 ? `${t.joined ?? 0}/${t.slots} 人 · ${STATUS_LABEL[t.status] ?? t.status}` : STATUS_LABEL[t.status] ?? t.status)}
+                    {item.task.kind === 'goods'
+                      ? (item.task.remaining === 0 ? '售罄' : item.task.stock == null ? '不限量' : `余 ${item.task.remaining ?? 0}`)
+                      : (item.task.slots && item.task.slots > 1 ? `${item.task.joined ?? 0}/${item.task.slots} 人 · ${STATUS_LABEL[item.task.status] ?? item.task.status}` : STATUS_LABEL[item.task.status] ?? item.task.status)}
                   </span>
                 </div>
               </div>

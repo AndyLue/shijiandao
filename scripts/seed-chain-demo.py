@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """给 xiaoweige / hideinbush 补一批实践链演示数据（幂等：已有 seed_act_ 则不再插入）。"""
+import os
 import sqlite3
 import hashlib
 import json
 import sys
 from datetime import datetime, timedelta, timezone
 
-DB = '/opt/shijiandao/apps/api/data/app.db'
+DB = os.environ.get('SJ_DB', 'apps/api/data/app.db')
 TZ = timezone(timedelta(hours=8))
 
 

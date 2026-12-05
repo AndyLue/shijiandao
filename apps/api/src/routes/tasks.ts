@@ -194,6 +194,9 @@ export async function taskRoutes(app: FastifyInstance) {
       const q = String(q0.q ?? '').trim().slice(0, 30)
       const area = String(q0.area ?? '').trim().slice(0, 20)
       const topic = String(q0.topic ?? '').trim()
+      const nearLng = Number(q0.lng), nearLat = Number(q0.lat)
+      const near = String(q0.sort ?? 'new') === 'near' && Number.isFinite(nearLng) && Number.isFinite(nearLat)
+        && Math.abs(nearLat) <= 90 && Math.abs(nearLng) <= 180
       const topicTerms = Object.prototype.hasOwnProperty.call(TOPIC_TERMS, topic) ? TOPIC_TERMS[topic] : undefined
       const topicKind = Object.prototype.hasOwnProperty.call(TOPIC_KIND, topic) ? TOPIC_KIND[topic] : undefined
       if (topic && !topicTerms && !topicKind) return fail(reply, 400, 'INVALID_TOPIC', '未知的搜索分类')
@@ -210,7 +213,12 @@ export async function taskRoutes(app: FastifyInstance) {
         for (const term of topicTerms) args.push(`%${term}%`, `%${term}%`, `%${term}%`)
       }
       if (area) { where.push('area LIKE ?'); args.push(`%${area}%`) }
-      rows = db.prepare(`SELECT * FROM tasks WHERE ${where.join(' AND ')} ORDER BY created_at DESC LIMIT 50`).all(...args) as any[]
+      let order = 'created_at DESC'
+      if (near) {
+        order = 'CASE WHEN lng IS NULL OR lat IS NULL THEN 1 ELSE 0 END, ((lng - ?) * (lng - ?) + (lat - ?) * (lat - ?)) ASC, created_at DESC'
+        args.push(nearLng, nearLng, nearLat, nearLat)
+      }
+      rows = db.prepare(`SELECT * FROM tasks WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT 50`).all(...args) as any[]
     }
     if (String((req.query as any).geo ?? '') === '1') fillTaskGeo(rows)
     return { ok: true, data: rows.map((r) => taskView(r, me)) }

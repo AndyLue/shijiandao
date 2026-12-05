@@ -80,7 +80,7 @@ export default function Login() {
                   <p style={{ margin: '0 0 6px' }}><b>把这个发给 xjdao 管理员：</b></p>
                   <pre>{`应用名称：时鉴 DAO
 目标环境：生产
-回调地址：${callback || 'https://117.72.30.72:8899'}
+回调地址：${callback || window.location.origin}
 申请权限：${config?.auth?.scope || 'identity profile posts:write'}
 用途：用户登录 + 直接发布帖子到广场`}</pre>
                   <p style={{ margin: 0 }}>

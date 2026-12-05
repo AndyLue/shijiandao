@@ -103,7 +103,7 @@ task_events    任务事件
 
 ## 7.5 上线前必填（时签 DAO）
 
-已配：应用 ID `3n3gqjswiz6vt`、积分 ID `3mzxyyt7uxaph`、收款钱包 ID `3n3gqjswh5yvt`、返回地址 `https://117.72.30.72:8899`；登录 client 已向 xjdao 管理员登记（回调同样是裸 origin `https://117.72.30.72:8899`，不带路径）。
+应用 ID、积分 ID、收款钱包 ID 和返回地址都在服务端 `.env` 里，不进仓库。登录 client 需向 xjdao 管理员登记，回调登记为裸 origin（不带路径）。
 
 还缺一项，见 `.env.production.example`：
 
@@ -112,7 +112,7 @@ task_events    任务事件
 | `RICE_PAYMENT_KEY` | xjdao 应用卡片 →「查看密钥」→ 复制 |
 | `XJDAO_CLIENT_ID` / `XJDAO_CLIENT_SECRET` | 已拿到，只放服务端；Semi 的 client_id 不通用（会报 `Unknown client_id`） |
 
-裸 origin 回调：xjdao 会回 `https://117.72.30.72:8899/?code=…&state=…`，API 根路由会 303 到 `/auth/xjdao/callback`。前面有 nginx 时，别把 `/` 全量交给静态文件，否则 `code/state` 会被吞掉。
+裸 origin 回调：xjdao 会回 `https://<你的站点>/?code=…&state=…`，API 根路由会 303 到 `/auth/xjdao/callback`。前面有 nginx 时，别把 `/` 全量交给静态文件，否则 `code/state` 会被吞掉。
 
 ## 8. 部署
 
@@ -133,14 +133,13 @@ AGENT_KEY=<AI 写链密钥>
 
 真实环境：**付款人不能是收款账号本人**；每个要收钱的用户都要先绑定自己的收款应用。
 
-## 8.1 现网部署（117.72.30.72）
+## 8.1 生产部署要点
 
-- 入口：`http://117.72.30.72/` → 301 `https://117.72.30.72:8899/`（OAuth 回调登记在 8899，登录必须走 HTTPS；证书是签给 IP 的自签证书，浏览器提示继续访问即可）
-- 代码：`/opt/shijiandao`；服务：systemd `shijiandao`，只监听 `127.0.0.1:8898`
-- nginx：`/etc/nginx/sites-available/shijiandao.conf`；证书：`/etc/nginx/ssl/shijiandao/`
-- 环境：`/opt/shijiandao/.env`（600，不进仓库）
-- 更新：本地 `pnpm --filter @sj/web build`，同步 `apps/api/src`、`apps/web/dist`、`packages/shared` 后 `systemctl restart shijiandao`
-- 当前 `HERMES_MODE=off`：AI 网关还没部署到这台机，登录/任务/商品/实践链/支付是真实接口，AI 对话会显示未连接
+- 入口统一走 HTTPS；HTTP 301 到 HTTPS。OAuth 回调登记为裸 origin（不带路径），API 根路由会把 `?code&state` 转给 `/auth/xjdao/callback`。
+- 反向代理不要把 `/` 全量交给静态文件，否则 `code/state` 会被吞。
+- 环境变量放在服务端 `.env`（权限 600，不进仓库），数据库、上传目录也不要放进仓库。
+- 更新：构建 Web → 同步 `apps/web/dist`、`apps/api/src`、`packages/shared` → 重启 API 服务。
+- 自签证书环境需让客户端信任证书；更换证书要同步更新 Android 的证书固定文件，否则 App 会提示证书校验失败。
 
 ## 9. 验收
 

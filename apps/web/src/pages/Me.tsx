@@ -442,7 +442,7 @@ export default function Me() {
         <div className="sj-card sj-span-12" id="payee">
           <div className="sj-card-head"><h3>收款应用</h3><span className="sj-mono">{payee?.bound ? '已绑定' : '未绑定'}</span></div>
           <p className="sj-card-sub">收款应用不是余额，也不是再开一个钱包；它把你的 Rice 钱包绑定给平台，用它的凭证建单，钱才会直达这个钱包。</p>
-          <p className="sj-card-sub">B 一次开通：登录 xjdao → 我的 → 积分支付应用 → 注册收款应用（选稻米），返回地址填 <code>https://117.72.30.72:8899/rice/return</code>，再把四项填到这里。付款人 A 不需要绑定。</p>
+          <p className="sj-card-sub">B 一次开通：登录 xjdao → 我的 → 积分支付应用 → 注册收款应用（选稻米），返回地址填 <code>{`${window.location.origin}/rice/return`}</code>，再把四项填到这里。付款人 A 不需要绑定。</p>
           <p className="sj-card-sub"><a className="sj-link-btn" href="https://xjdao.net/developer/payments" target="_blank" rel="noreferrer">打开 Rice 收款应用注册 ↗</a></p>
           {!payee?.bound && !payeeOpen ? (
             <div className="sj-payee-empty">

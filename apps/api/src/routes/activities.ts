@@ -58,10 +58,19 @@ export async function activityRoutes(app: FastifyInstance) {
     const me = currentUser(req)
     const q = String((req.query as any)?.q ?? '').trim().slice(0, 30)
     const active = String((req.query as any)?.active ?? '') === '1'
+    const nearLng = Number((req.query as any)?.lng), nearLat = Number((req.query as any)?.lat)
+    const near = String((req.query as any)?.sort ?? 'new') === 'near' && Number.isFinite(nearLng) && Number.isFinite(nearLat)
+      && Math.abs(nearLat) <= 90 && Math.abs(nearLng) <= 180
+    let order = 'a.created_at DESC'
+    const args: any[] = [q, `%${q}%`, `%${q}%`, `%${q}%`, active ? 1 : 0, nowIso()]
+    if (near) {
+      order = 'CASE WHEN a.lng IS NULL OR a.lat IS NULL THEN 1 ELSE 0 END, ((a.lng - ?) * (a.lng - ?) + (a.lat - ?) * (a.lat - ?)) ASC, a.created_at DESC'
+      args.push(nearLng, nearLng, nearLat, nearLat)
+    }
     const rows = db.prepare(`SELECT a.*, u.nickname, u.handle FROM activities a JOIN users u ON u.id = a.organizer_id
       WHERE (? = '' OR a.title LIKE ? OR a.description LIKE ? OR a.location LIKE ?)
         AND (? = 0 OR julianday(a.end_at) > julianday(?))
-      ORDER BY a.created_at DESC LIMIT 50`).all(q, `%${q}%`, `%${q}%`, `%${q}%`, active ? 1 : 0, nowIso()) as any[]
+      ORDER BY ${order} LIMIT 50`).all(...args) as any[]
     if (String((req.query as any)?.geo ?? '') === '1') fillActivityGeo(rows)
     return { ok: true, data: rows.map(row => view(row, me?.id)) }
   })

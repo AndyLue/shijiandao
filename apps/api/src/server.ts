@@ -86,7 +86,7 @@ app.get('/healthz', async () => ({
   },
 }))
 
-// 收款应用登记的返回地址是站点根（如 https://117.72.30.72:8899），
+// 收款应用登记的返回地址是站点根 origin，
 // 平台会在后面追加 ?rice_order_id=…，这里统一转到真正的回跳页
 // rice_return_compat
 app.addHook('onRequest', async (req, reply) => {

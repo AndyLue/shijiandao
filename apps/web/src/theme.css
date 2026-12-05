@@ -1333,3 +1333,9 @@ input:focus, textarea:focus, select:focus { outline: none; border-color: var(--s
 .sj-network-toggle { height: 42px; padding: 0 13px; border: 1px solid var(--sj-line); border-radius: 21px; background: rgba(23,18,31,.72); color: var(--sj-text); white-space: nowrap; cursor: pointer; }
 .sj-network-toggle[aria-pressed="true"] { color: var(--sj-highlight); border-color: var(--sj-highlight); }
 @media (max-width: 360px) { .sj-network-toggle { padding: 0 10px; } .sj-practice-header-actions { gap: 5px; } }
+
+/* 推荐排序：最新 / 距离 */
+.sj-sort { display: inline-flex; gap: 6px; }
+.sj-sort button { height: 28px; padding: 0 13px; border-radius: 999px; border: 1px solid var(--sj-line); background: transparent; color: var(--sj-muted); font-size: 12px; cursor: pointer; }
+.sj-sort button.on { border-color: var(--sj-highlight); color: var(--sj-highlight); background: rgba(99, 53, 170, .18); }
+.sj-near-hint { margin: -6px 0 12px; color: var(--sj-muted); font-size: 12px; }
